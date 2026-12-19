@@ -21,10 +21,16 @@ import java.io.*;
 
 public final class MainActivity extends Activity {
     // Design tokens inspired by KernelSU-Style-UI-Kit (Miuix / Material 3 tonal cards).
+    static final int THEME_SYSTEM=0, THEME_LIGHT=1, THEME_DARK=2;
+    static final String[] THEME_NAMES={"跟随系统","浅色","深色"};
+    static final String[] THEME_LABELS={"自动","浅色","深色"};
+    int themeMode=THEME_SYSTEM;
     boolean darkMode;
     int BG, CARD, CARD_BORDER, DIVIDER, TEXT, MUTED, ACCENT, ACCENT_SOFT, TONAL, DANGER, DANGER_SOFT, RIPPLE;
     void initPalette() {
-        darkMode=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        themeMode=Math.max(0,Math.min(2,getPreferences(0).getInt("theme_mode",THEME_SYSTEM)));
+        boolean sysDark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        darkMode=themeMode==THEME_DARK || (themeMode==THEME_SYSTEM && sysDark);
         if (darkMode) {
             BG=0xff0f1114; CARD=0xff191c22; CARD_BORDER=0xff262a33; DIVIDER=0xff262a33;
             TEXT=0xfff0f2f5; MUTED=0xff949ca8;
@@ -36,6 +42,25 @@ public final class MainActivity extends Activity {
             ACCENT=0xff2e6f54; ACCENT_SOFT=0xffe4f0ea;
             TONAL=0xffeceff4; DANGER=0xffb54742; DANGER_SOFT=0xfffaeaea; RIPPLE=0x1c000000;
         }
+        Window w=getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(BG));
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        if (Build.VERSION.SDK_INT>=30) {
+            WindowInsetsController ctrl=w.getInsetsController();
+            if (ctrl!=null) {
+                int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(darkMode?0:mask,mask);
+            }
+        } else {
+            int flags=w.getDecorView().getSystemUiVisibility();
+            int lightFlags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.getDecorView().setSystemUiVisibility(darkMode ? (flags & ~lightFlags) : (flags | lightFlags));
+        }
+    }
+    AlertDialog.Builder dialogBuilder() {
+        return new AlertDialog.Builder(this,
+            darkMode?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
     }
     static final int REQ_IMAGE=1001;
     final ArrayList<Speech.Bubble> bubbles=new ArrayList<>();
@@ -241,10 +266,13 @@ public final class MainActivity extends Activity {
         LinearLayout titleWrap=row();
         titleWrap.addView(text("猫猫说",22,TEXT,true));
         gap(titleWrap,8);
-        TextView badge=text("离线",10.5f,ACCENT,true);
-        badge.setBackground(pill(ACCENT_SOFT,10));
-        badge.setPadding(dp(7),dp(2),dp(7),dp(2));
-        titleWrap.addView(badge);
+        TextView themeChip=text(THEME_LABELS[themeMode]+" ▾",11f,ACCENT,true);
+        themeChip.setBackground(rippleBg(ACCENT_SOFT,10));
+        themeChip.setPadding(dp(8),dp(3),dp(8),dp(3));
+        themeChip.setClickable(true); themeChip.setFocusable(true);
+        themeChip.setContentDescription("切换浅色或深色主题");
+        themeChip.setOnClickListener(w->{if(!busy)chooseTheme();});
+        titleWrap.addView(themeChip);
         header.addView(titleWrap,grow(48));
         TextView bgBtn=button("换背景",TONAL,TEXT,18,11,this::chooseBackground);
         bgBtn.setTextSize(13);
@@ -396,10 +424,21 @@ public final class MainActivity extends Activity {
         stage.invalidate();
         remember();
     }
+    void chooseTheme() {
+        stop();
+        dialogBuilder().setTitle("外观主题")
+            .setSingleChoiceItems(THEME_NAMES,themeMode,(d,which)->{
+                d.dismiss();
+                if (which==themeMode) return;
+                themeMode=which;
+                getPreferences(0).edit().putInt("theme_mode",themeMode).apply();
+                recreate();
+            }).show();
+    }
     void chooseBackground() {
         stop(); hideKeyboard();
         if (customBgFile().isFile()) {
-            new AlertDialog.Builder(this).setTitle("背景图片")
+            dialogBuilder().setTitle("背景图片")
                 .setItems(new String[]{"从相册选择图片","恢复默认小猫"},(d,which)->{
                     if (which==0) openImagePicker();
                     else resetBackground();
@@ -562,7 +601,7 @@ public final class MainActivity extends Activity {
     }
     void chooseVoice() {
         stop();
-        new AlertDialog.Builder(this).setTitle("音色风格")
+        dialogBuilder().setTitle("音色风格")
             .setSingleChoiceItems(Speech.STYLE_NAMES,voiceStyle,(d,which)->{
                 voiceStyle=which;
                 voiceBtn.setText(Speech.STYLE_NAMES[voiceStyle]+" ▾");
@@ -603,7 +642,7 @@ public final class MainActivity extends Activity {
                 Uri uri=publish(movie);
                 runOnUiThread(()->{
                     if (isDestroyed()) return;
-                    new AlertDialog.Builder(this).setTitle("已保存到相册")
+                    dialogBuilder().setTitle("已保存到相册")
                         .setMessage("视频在 Movies / 猫猫说 文件夹中。")
                         .setNegativeButton("完成",null).setPositiveButton("播放视频",(d,k)->{
                             try {startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"video/mp4")
