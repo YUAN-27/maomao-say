@@ -46,17 +46,23 @@ public final class MainActivity extends Activity {
         w.setBackgroundDrawable(new ColorDrawable(BG));
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(BG);
-        if (Build.VERSION.SDK_INT>=30) {
-            WindowInsetsController ctrl=w.getInsetsController();
-            if (ctrl!=null) {
-                int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(darkMode?0:mask,mask);
+    }
+    void applySystemBars() {
+        try {
+            Window w=getWindow();
+            if (w.peekDecorView()==null) return;
+            if (Build.VERSION.SDK_INT>=30) {
+                WindowInsetsController ctrl=w.getInsetsController();
+                if (ctrl!=null) {
+                    int mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctrl.setSystemBarsAppearance(darkMode?0:mask,mask);
+                }
+            } else {
+                int flags=w.getDecorView().getSystemUiVisibility();
+                int lightFlags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                w.getDecorView().setSystemUiVisibility(darkMode ? (flags & ~lightFlags) : (flags | lightFlags));
             }
-        } else {
-            int flags=w.getDecorView().getSystemUiVisibility();
-            int lightFlags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            w.getDecorView().setSystemUiVisibility(darkMode ? (flags & ~lightFlags) : (flags | lightFlags));
-        }
+        } catch (Throwable ignored) {}
     }
     AlertDialog.Builder dialogBuilder() {
         return new AlertDialog.Builder(this,
@@ -401,6 +407,7 @@ public final class MainActivity extends Activity {
         root.addView(actions,-1,dp(52));
 
         setContentView(root);
+        root.post(this::applySystemBars);
         flipIconBtn=flipIb;
         removeIconBtn=removeIb;
         expandHitArea(voiceBtn,44);
@@ -430,8 +437,10 @@ public final class MainActivity extends Activity {
         if (removeIconBtn!=null) removeIconBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
         if (flipIconBtn!=null) flipIconBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
         tabs.post(()->{
-            View v=tabs.getChildAt(index);
-            if(v!=null) v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
+            if (index>=0 && index<tabs.getChildCount()) {
+                View v=tabs.getChildAt(index);
+                if(v!=null) v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
+            }
         });
     }
     void bind() {
@@ -575,8 +584,9 @@ public final class MainActivity extends Activity {
     void showCutoutDialog(final Bitmap src) {
         final boolean hasAlpha=Cutout.hasTransparency(src);
         final int[] mode={hasAlpha ? Cutout.MODE_ORIGINAL : Cutout.MODE_STANDARD};
+        final int[] gen={0};
         final Bitmap[] current={Cutout.process(src,mode[0])};
-        final Bitmap checker=Cutout.checkerboard(dp(220),dp(12));
+        final Bitmap checker=Cutout.checkerboard(Math.max(64,dp(220)),Math.max(6,dp(12)));
 
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -627,11 +637,14 @@ public final class MainActivity extends Activity {
             p.setOnClickListener(v->{
                 if (mode[0]==m) return;
                 mode[0]=m;
+                final int myGen=++gen[0];
                 paintPills.run();
                 work.execute(()->{
-                    Bitmap next=Cutout.process(src,m);
+                    final Bitmap next;
+                    try { next=Cutout.process(src,m); }
+                    catch (Throwable err) { return; }
                     runOnUiThread(()->{
-                        if (current[0]!=null && current[0]!=src && !current[0].isRecycled()) current[0].recycle();
+                        if (myGen!=gen[0] || isDestroyed() || isFinishing()) return;
                         current[0]=next;
                         img.setImageBitmap(next);
                     });
@@ -647,12 +660,16 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=dialogBuilder().setTitle("小猫人物抠图")
             .setView(box)
             .setNegativeButton("取消",(d,k)->{
-                if (current[0]!=null && current[0]!=src && !current[0].isRecycled()) current[0].recycle();
-                if (!src.isRecycled()) src.recycle();
-                if (!checker.isRecycled()) checker.recycle();
+                gen[0]++;
+                img.setImageDrawable(null);
+                checkerView.setImageDrawable(null);
             })
             .setPositiveButton("使用人物",(d,k)->{
+                gen[0]++;
                 final Bitmap chosen=current[0];
+                if (chosen==null) return;
+                img.setImageDrawable(null);
+                checkerView.setImageDrawable(null);
                 work.execute(()->{
                     try {
                         File out=customCharFile();
@@ -667,21 +684,24 @@ public final class MainActivity extends Activity {
                         charX=Picture.SIDE/2f; charY=390f; charScale=1f; charFlip=false;
                         final Picture next=makePicture();
                         runOnUiThread(()->{
+                            if (isDestroyed() || isFinishing()) return;
                             picture=next;
                             remember();
                             stage.invalidate();
                             toast("小猫人物已添加，可直接拖动缩放");
                         });
-                    } catch (Exception e) {
-                        runOnUiThread(()->toast("保存失败："+e.getMessage()));
-                    } finally {
-                        if (chosen!=null && chosen!=src && !chosen.isRecycled()) chosen.recycle();
-                        if (!src.isRecycled()) src.recycle();
-                        if (!checker.isRecycled()) checker.recycle();
+                    } catch (Throwable e) {
+                        android.util.Log.e("Kitten","Char save error",e);
+                        runOnUiThread(()->{ if (!isDestroyed()) toast("保存失败："+e.getMessage()); });
                     }
                 });
             }).create();
-        dialog.setCancelable(false);
+        dialog.setCancelable(true);
+        dialog.setOnCancelListener(d->{
+            gen[0]++;
+            img.setImageDrawable(null);
+            checkerView.setImageDrawable(null);
+        });
         dialog.show();
     }
     @Override protected void onActivityResult(int req,int res,Intent data) {
@@ -693,18 +713,18 @@ public final class MainActivity extends Activity {
             hint.setText("正在读取小猫图片…");
             work.execute(()->{
                 try {
-                    final Bitmap src=decodeOriented(uri,640);
+                    final Bitmap src=decodeOriented(uri,512);
                     runOnUiThread(()->{
                         busy=false;
                         resetHint();
-                        showCutoutDialog(src);
+                        if (!isDestroyed() && !isFinishing()) showCutoutDialog(src);
                     });
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     android.util.Log.e("Kitten","Char load error",e);
                     runOnUiThread(()->{
                         busy=false;
                         resetHint();
-                        toast("图片读取失败："+e.getMessage());
+                        if (!isDestroyed()) toast("图片读取失败："+e.getMessage());
                     });
                 }
             });
@@ -857,9 +877,12 @@ public final class MainActivity extends Activity {
     }
     void stop() {
         if(player!=null) {
-            player.release(); player=null;
+            try { player.release(); } catch (Throwable ignored) {}
+            player=null;
         }
-        playing=null; play.setText("播放预览"); setStartIcon(play,R.drawable.ic_play,6,TEXT); stage.invalidate();
+        playing=null;
+        if (play!=null) { play.setText("播放预览"); setStartIcon(play,R.drawable.ic_play,6,TEXT); }
+        if (stage!=null) stage.invalidate();
     }
     void export() {
         stop(); hideKeyboard();
@@ -943,17 +966,18 @@ public final class MainActivity extends Activity {
             .apply();
     }
     void restore() {
-        voiceStyle=Math.max(0,Math.min(Speech.STYLE_NAMES.length-1,getPreferences(0).getInt("voice_style",Speech.STYLE_CUTE)));
-        bgScale=Math.max(1f,Math.min(3f,getPreferences(0).getFloat("bg_scale",1f)));
-        bgOffsetX=getPreferences(0).getFloat("bg_ox",0f);
-        bgOffsetY=getPreferences(0).getFloat("bg_oy",0f);
-        charX=getPreferences(0).getFloat("char_x",Picture.SIDE/2f);
-        charY=getPreferences(0).getFloat("char_y",390f);
-        charScale=Math.max(0.3f,Math.min(2.4f,getPreferences(0).getFloat("char_scale",1f)));
-        charFlip=getPreferences(0).getBoolean("char_flip",false);
-        charPreset=getPreferences(0).getString("char_preset","");
         try {
-            JSONArray data=new JSONArray(getPreferences(0).getString("draft",""));
+            SharedPreferences sp=getPreferences(0);
+            voiceStyle=Math.max(0,Math.min(Speech.STYLE_NAMES.length-1,sp.getInt("voice_style",Speech.STYLE_CUTE)));
+            bgScale=Math.max(1f,Math.min(3f,sp.getFloat("bg_scale",1f)));
+            bgOffsetX=sp.getFloat("bg_ox",0f);
+            bgOffsetY=sp.getFloat("bg_oy",0f);
+            charX=sp.getFloat("char_x",Picture.SIDE/2f);
+            charY=sp.getFloat("char_y",390f);
+            charScale=Math.max(0.3f,Math.min(2.4f,sp.getFloat("char_scale",1f)));
+            charFlip=sp.getBoolean("char_flip",false);
+            charPreset=sp.getString("char_preset","");
+            JSONArray data=new JSONArray(sp.getString("draft",""));
             for (int i=0;i<data.length();i++) {
                 JSONArray a=data.getJSONArray(i);
                 float sc=(float)a.optDouble(3,1.0);
@@ -961,7 +985,7 @@ public final class MainActivity extends Activity {
                 bubbles.add(new Speech.Bubble(a.getString(0),a.getInt(1),a.getInt(2),
                     Math.max(0.65f,Math.min(1.5f,sc)),fl));
             }
-        } catch(JSONException e) { bubbles.clear(); bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97)); }
+        } catch(Throwable e) { bubbles.clear(); bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97)); }
     }
     @Override protected void onPause() {stop();super.onPause();}
     @Override protected void onDestroy() {work.shutdownNow();super.onDestroy();}

@@ -73,12 +73,14 @@ final class Cutout {
         int m=Math.max(1,Math.min(3,mode));
         float inner=INNER_DIST[m], outer=OUTER_DIST[m];
         int w=src.getWidth(), h=src.getHeight();
+        if (w<=2 || h<=2) return src;
         int[] px=new int[w*h];
         src.getPixels(px,0,w,0,0,w,h);
 
         int[] palCount={0};
         int[] palette=sampleBorderPalette(px,w,h,palCount);
         int pc=palCount[0];
+        if (pc==0) return src;
 
         boolean[] visited=new boolean[w*h];
         int[] queue=new int[w*h];
