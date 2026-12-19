@@ -245,14 +245,14 @@ final class GifEncoder {
                 if (hit) continue;
             }
             emitCode(ent, codeSize, block, state);
+            if (freeEnt > maxCode && codeSize < 12) {
+                codeSize++;
+                maxCode = (1 << codeSize) - 1;
+            }
             ent = c;
             if (freeEnt < 4096) {
                 codetab[i] = freeEnt++;
                 htab[i] = fcode;
-                if (freeEnt > maxCode && codeSize < 12) {
-                    codeSize++;
-                    maxCode = (1 << codeSize) - 1;
-                }
             } else {
                 emitCode(clearCode, codeSize, block, state);
                 Arrays.fill(htab, -1);
@@ -262,6 +262,10 @@ final class GifEncoder {
             }
         }
         emitCode(ent, codeSize, block, state);
+        if (freeEnt > maxCode && codeSize < 12) {
+            codeSize++;
+            maxCode = (1 << codeSize) - 1;
+        }
         emitCode(eoiCode, codeSize, block, state);
         // Flush remaining bits.
         if (state[1] > 0) {
