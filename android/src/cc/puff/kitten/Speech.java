@@ -7,10 +7,10 @@ import java.nio.charset.StandardCharsets;
 /** Schedule recorded, tone-specific Mandarin units. All timing uses mono PCM sample indices. */
 final class Speech {
     static final int RATE = 24000;
-    static final int STYLE_CUTE = 0, STYLE_BABY = 1, STYLE_LOW = 2;
-    static final String[] STYLE_NAMES = {"软萌小猫", "奶音更重", "呆萌低音"};
-    static final float[] STYLE_PITCH = {1.00f, 1.15f, 0.84f};
-    static final int[] STYLE_GAP = {26, 20, 34};
+    static final int STYLE_CUTE = 0, STYLE_BABY = 1, STYLE_LOW = 2, STYLE_DOOMER = 3;
+    static final String[] STYLE_NAMES = {"软萌小猫", "奶音更重", "呆萌低音", "俄系 Doomer"};
+    static final float[] STYLE_PITCH = {1.00f, 1.15f, 0.84f, 1.00f};
+    static final int[] STYLE_GAP = {26, 20, 34, 38};
     static final String EXAMPLE = "就是我发现\n把自己夹在枕头和被子中间\n再闭上眼睛\n会很酥胡";
 
     static final class Bubble {
@@ -49,7 +49,11 @@ final class Speech {
 
     private final Map<String, String> dict = new HashMap<>();
     private final Map<String, byte[]> units = new HashMap<>();
+    private final Map<String, byte[]> unitsDoomer = new HashMap<>();
     Speech(InputStream dictionary, InputStream bank) throws IOException {
+        this(dictionary, bank, null);
+    }
+    Speech(InputStream dictionary, InputStream bank, InputStream doomerBank) throws IOException {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(dictionary, StandardCharsets.UTF_8))) {
             String row;
             while ((row=in.readLine())!=null) {
@@ -62,13 +66,17 @@ final class Speech {
         dict.put("眼睛","yan3 jing0");
         dict.put("舒服","shu1 fu0");
         dict.put("自己","zi4 ji3");
+        loadBank(bank, units);
+        if (doomerBank!=null) loadBank(doomerBank, unitsDoomer);
+    }
+    private static void loadBank(InputStream bank, Map<String, byte[]> target) throws IOException {
         try (DataInputStream in=new DataInputStream(new BufferedInputStream(bank))) {
             while (true) {
                 String name;
                 try { name=in.readUTF(); } catch (EOFException done) { break; }
                 byte[] data=new byte[in.readInt()];
                 in.readFully(data);
-                units.put(name,data);
+                target.put(name,data);
             }
         }
     }
@@ -192,14 +200,15 @@ final class Speech {
         return out;
     }
 
-    private byte[] sound(String key) {
+    private byte[] sound(String key, int style) {
+        Map<String, byte[]> bank=(style==STYLE_DOOMER && !unitsDoomer.isEmpty()) ? unitsDoomer : units;
         String mapped=toKanaCv(key);
-        if (units.containsKey(mapped)) return units.get(mapped);
+        if (bank.containsKey(mapped)) return bank.get(mapped);
         String stem=mapped.substring(0,mapped.length()-1);
-        for (int t:new int[]{1,2,4,3}) if (units.containsKey(stem+t)) return units.get(stem+t);
+        for (int t:new int[]{1,2,4,3}) if (bank.containsKey(stem+t)) return bank.get(stem+t);
         char tone=key.charAt(key.length()-1);
-        if (units.containsKey("a"+tone)) return units.get("a"+tone);
-        return units.get("a1");
+        if (bank.containsKey("a"+tone)) return bank.get("a"+tone);
+        return bank.get("a1");
     }
 
     private static void rest(ByteArrayOutputStream audio,int ms) {
@@ -269,23 +278,31 @@ final class Speech {
                 voicedSeen++;
                 float pitch=basePitch*(0.975f+rng.nextFloat()*0.05f);
                 float gain=0.93f+rng.nextFloat()*0.11f;
-                if (tailEnd==1 && fromEnd<=3) {
-                    float share=(4-fromEnd)/3f; // 0.33, 0.67, 1.0
-                    pitch*=1f+0.13f*share;
-                } else if (tailEnd==2 && fromEnd<=2) {
-                    float share=(3-fromEnd)/2f;
-                    pitch*=1f+0.06f*share;
-                    gain*=1.08f;
-                } else if (tailEnd==3 && fromEnd<=2) {
-                    float share=(3-fromEnd)/2f;
-                    pitch*=1f-0.08f*share;
-                    gain*=0.84f;
+                if (sIdx==STYLE_DOOMER) {
+                    // Deadpan melancholic Russian Doomer prosody: flat slight downward droop.
+                    pitch=basePitch*(0.99f+rng.nextFloat()*0.02f);
+                    pitch*=1.015f-0.055f*(voicedSeen/(float)Math.max(1,voicedTotal));
+                    if (tailEnd==1 && fromEnd<=2) pitch*=1.045f; // understated dry question
+                    else if (tailEnd==3 && fromEnd<=2) { pitch*=0.94f; gain*=0.85f; }
+                } else {
+                    if (tailEnd==1 && fromEnd<=3) {
+                        float share=(4-fromEnd)/3f; // 0.33, 0.67, 1.0
+                        pitch*=1f+0.13f*share;
+                    } else if (tailEnd==2 && fromEnd<=2) {
+                        float share=(3-fromEnd)/2f;
+                        pitch*=1f+0.06f*share;
+                        gain*=1.08f;
+                    } else if (tailEnd==3 && fromEnd<=2) {
+                        float share=(3-fromEnd)/2f;
+                        pitch*=1f-0.08f*share;
+                        gain*=0.84f;
+                    }
+                    // Slight natural declination across longer lines.
+                    if (voicedTotal>=6 && tailEnd!=1) {
+                        pitch*=1.02f-0.04f*(voicedSeen/(float)voicedTotal);
+                    }
                 }
-                // Slight natural declination across longer lines.
-                if (voicedTotal>=6 && tailEnd!=1) {
-                    pitch*=1.02f-0.04f*(voicedSeen/(float)voicedTotal);
-                }
-                byte[] clip=renderClip(sound(key),pitch,gain);
+                byte[] clip=renderClip(sound(key,sIdx),pitch,gain);
                 audio.write(clip,0,clip.length);
                 int gap=key.endsWith("0")?0:Math.max(0,baseGap+rng.nextInt(9)-4);
                 rest(audio,gap);

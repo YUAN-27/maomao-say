@@ -24,6 +24,8 @@ final class Picture {
     float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
     float charX=SIDE/2f, charY=390f, charScale=1f;
     boolean charFlip=false;
+    boolean whiteCanvas=false;
+    final Paint outlinePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
 
     void setAspect(int idx) {
         aspectIndex=Math.max(0,Math.min(ASPECT_NAMES.length-1,idx));
@@ -65,6 +67,10 @@ final class Picture {
         letters.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         letters.setTextSize(17.5f);
         letters.setFakeBoldText(true);
+        outlinePaint.setStyle(Paint.Style.STROKE);
+        outlinePaint.setColor(0x28000000);
+        outlinePaint.setStrokeWidth(2.2f);
+        outlinePaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     void loadCharacter(AssetManager assets, File customChar, String charPreset) {
@@ -123,6 +129,10 @@ final class Picture {
         bgOffsetY=Math.max(-maxShiftY,Math.min(maxShiftY,oy));
     }
     void background(Canvas canvas) {
+        if (whiteCanvas) {
+            canvas.drawColor(Color.WHITE);
+            return;
+        }
         float bw=cat.getWidth(), bh=cat.getHeight();
         float cover=Math.max(canvasW/Math.max(1f,bw),canvasH/Math.max(1f,bh))*bgScale;
         float dw=bw*cover, dh=bh*cover;
@@ -134,7 +144,7 @@ final class Picture {
         double clock=sample/(double) Speech.RATE;
         float dx=(float)(-5+5*Math.cos(clock*1.17));
         float dy=(float)(11*(1-Math.cos(clock*1.16))+3*Math.sin(clock*2.8));
-        float sc=Math.max(0.65f,Math.min(1.5f,b.scale));
+        float sc=Math.max(0.55f,Math.min(1.85f,b.scale));
         canvas.save();
         canvas.translate(b.x+dx,b.y+dy);
         canvas.scale(sc,sc);
@@ -146,6 +156,7 @@ final class Picture {
         canvas.clipPath(mask);
         canvas.drawBitmap(frame,0,0,ink);
         canvas.restore();
+        if (whiteCanvas) canvas.drawPath(mask,outlinePaint);
         canvas.restore();
         if (!text.isEmpty()) {
             StaticLayout layout=null;

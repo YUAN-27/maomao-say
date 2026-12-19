@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
     int index=0, voiceStyle=Speech.STYLE_CUTE, aspectIndex=0;
     float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
     float charX=Picture.SIDE/2f, charY=390f, charScale=1f;
-    boolean charFlip=false;
+    boolean charFlip=false, whiteCanvas=false;
     String charPreset="";
     volatile Speech speech;
     Picture picture;
@@ -355,6 +355,7 @@ public final class MainActivity extends Activity {
     File historyMetaFile() { return new File(historyDir(),"history.json"); }
     Picture makePicture() throws IOException {
         Picture p=new Picture(getAssets(),customBgFile(),customCharFile(),charPreset);
+        p.whiteCanvas=whiteCanvas;
         p.setAspect(aspectIndex);
         p.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
         p.setCharacterTransform(charX,charY,charScale,charFlip);
@@ -568,7 +569,9 @@ public final class MainActivity extends Activity {
         enable(false);
         work.execute(()->{
             try {
-                speech=new Speech(getAssets().open("reading.txt"),getAssets().open("voice.bin"));
+                InputStream doomerIn=null;
+                try { doomerIn=getAssets().open("voice_doomer.bin"); } catch (IOException ignored) {}
+                speech=new Speech(getAssets().open("reading.txt"),getAssets().open("voice.bin"),doomerIn);
                 runOnUiThread(()->enable(true));
             } catch (Exception e) { runOnUiThread(()->toast("声库读取失败："+e.getMessage())); }
         });
@@ -663,8 +666,14 @@ public final class MainActivity extends Activity {
             items.add(new SheetItem("清除小猫人物","移除独立人物图层",R.drawable.ic_trash,true,this::clearCharacter));
         }
         items.add(new SheetItem("上传背景图片","保留原图比例，支持自由缩放取景",R.drawable.ic_image,false,()->openPicker(REQ_IMAGE)));
-        if (customBgFile().isFile()) {
-            items.add(new SheetItem("恢复默认背景","切回模糊小奶猫背景",R.drawable.ic_image,false,this::resetBackground));
+        items.add(new SheetItem(whiteCanvas?"关闭纯白画板":"使用纯白画板",whiteCanvas?"恢复背景图片显示":"不要背景图，纯白底色方便做表情包",R.drawable.ic_image,false,()->{
+            whiteCanvas=!whiteCanvas;
+            picture.whiteCanvas=whiteCanvas;
+            remember(); stage.invalidate();
+            toast(whiteCanvas?"已切换为纯白画板":"已恢复背景图片");
+        }));
+        if (customBgFile().isFile() || whiteCanvas) {
+            items.add(new SheetItem("恢复默认背景","切回雨窗小猫默认背景",R.drawable.ic_image,false,this::resetBackground));
         }
         showSheet("图层素材",items,-1);
     }
@@ -702,6 +711,7 @@ public final class MainActivity extends Activity {
     }
     void resetBackground() {
         customBgFile().delete();
+        whiteCanvas=false;
         bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
         remember();
         try {
@@ -909,6 +919,7 @@ public final class MainActivity extends Activity {
         work.execute(()->{
             try {
                 saveCustomBackground(uri);
+                whiteCanvas=false;
                 bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
                 final Picture next=makePicture();
                 runOnUiThread(()->{
@@ -984,7 +995,7 @@ public final class MainActivity extends Activity {
     void chooseVoice() {
         stop();
         List<SheetItem> items=new ArrayList<>();
-        String[] subs={"默认音高与节奏，含糊软萌","更高更轻快，奶音感更强","更低更慢，呆萌憨憨感"};
+        String[] subs={"默认音高与节奏，含糊软萌","更高更轻快，奶音感更强","更低更慢，呆萌憨憨感","低沉丧感，俄系 lo-fi 男低音"};
         for (int i=0;i<Speech.STYLE_NAMES.length;i++) {
             final int w=i;
             items.add(new SheetItem(Speech.STYLE_NAMES[i],subs[i],R.drawable.ic_voice,false,()->{
@@ -1084,7 +1095,8 @@ public final class MainActivity extends Activity {
                 .put("char_flip",charFlip)
                 .put("char_preset",charPreset)
                 .put("has_bg",hasBg)
-                .put("has_char",hasChar);
+                .put("has_char",hasChar)
+                .put("white_canvas",whiteCanvas);
             JSONArray next=new JSONArray();
             next.put(entry);
             for (int i=0;i<arr.length();i++) {
@@ -1152,13 +1164,14 @@ public final class MainActivity extends Activity {
             charScale=(float)o.optDouble("char_scale",1.0);
             charFlip=o.optBoolean("char_flip",false);
             charPreset=o.optString("char_preset","");
+            whiteCanvas=o.optBoolean("white_canvas",false);
 
             bubbles.clear();
             JSONArray bs=o.getJSONArray("bubbles");
             for (int i=0;i<bs.length();i++) {
                 JSONArray a=bs.getJSONArray(i);
                 bubbles.add(new Speech.Bubble(a.getString(0),(float)a.getDouble(1),(float)a.getDouble(2),
-                    Math.max(0.65f,Math.min(1.5f,(float)a.optDouble(3,1.0))),a.optBoolean(4,false)));
+                    Math.max(0.55f,Math.min(1.85f,(float)a.optDouble(3,1.0))),a.optBoolean(4,false)));
             }
             if (bubbles.isEmpty()) bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97));
             index=0;
@@ -1414,6 +1427,7 @@ public final class MainActivity extends Activity {
             .putFloat("char_y",charY)
             .putFloat("char_scale",charScale)
             .putBoolean("char_flip",charFlip)
+            .putBoolean("white_canvas",whiteCanvas)
             .putString("char_preset",charPreset)
             .apply();
     }
@@ -1429,6 +1443,7 @@ public final class MainActivity extends Activity {
             charY=sp.getFloat("char_y",390f);
             charScale=Math.max(0.3f,Math.min(2.4f,sp.getFloat("char_scale",1f)));
             charFlip=sp.getBoolean("char_flip",false);
+            whiteCanvas=sp.getBoolean("white_canvas",false);
             charPreset=sp.getString("char_preset","");
             JSONArray data=new JSONArray(sp.getString("draft",""));
             for (int i=0;i<data.length();i++) {
@@ -1436,7 +1451,7 @@ public final class MainActivity extends Activity {
                 float sc=(float)a.optDouble(3,1.0);
                 boolean fl=a.optBoolean(4,false);
                 bubbles.add(new Speech.Bubble(a.getString(0),a.getInt(1),a.getInt(2),
-                    Math.max(0.65f,Math.min(1.5f,sc)),fl));
+                    Math.max(0.55f,Math.min(1.85f,sc)),fl));
             }
         } catch(Throwable e) { bubbles.clear(); bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97)); }
     }
@@ -1472,24 +1487,56 @@ public final class MainActivity extends Activity {
     }
 
     final class Stage extends View {
-        static final int LAYER_BG=0, LAYER_CHAR=1, LAYER_BUBBLE=2;
-        float offsetX,offsetY,lastX,lastY;
+        static final int LAYER_BG=0, LAYER_CHAR=1, LAYER_BUBBLE=2, LAYER_BUBBLE_RESIZE=3;
+        float offsetX,offsetY,lastX,lastY,startDist=1f,startScale=1f;
         boolean dragging,scaling;
         int activeLayer=LAYER_BG;
+        int lastLayer=LAYER_BUBBLE;
         final ScaleGestureDetector pincher;
-        boolean hitBubble(float x, float y) {
+        final Paint handleFill=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint handleStroke=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint canvasBorder=new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private float[] bubbleHandlePos(Speech.Bubble b) {
+            return new float[]{b.x+92f*b.scale, b.y+72f*b.scale};
+        }
+        boolean hitBubbleHandle(float x, float y) {
+            if (bubbles.isEmpty()) return false;
+            float[] hp=bubbleHandlePos(bubbles.get(index));
+            float dx=x-hp[0], dy=y-hp[1];
+            return dx*dx+dy*dy <= 26f*26f;
+        }
+        boolean hitBubble(float x, float y, float pad) {
             if (bubbles.isEmpty()) return false;
             Speech.Bubble b=bubbles.get(index);
-            return Math.abs(x-b.x)<102*b.scale && Math.abs(y-b.y)<96*b.scale;
+            return Math.abs(x-b.x)<102*b.scale*pad && Math.abs(y-b.y)<96*b.scale*pad;
         }
-        int pickLayer(float x, float y) {
-            if (hitBubble(x,y)) return LAYER_BUBBLE;
+        int pickLayer(float x, float y, boolean forPinch) {
+            if (!forPinch && hitBubbleHandle(x,y)) return LAYER_BUBBLE_RESIZE;
+            if (hitBubble(x,y,forPinch?1.45f:1.0f)) return LAYER_BUBBLE;
+            if (forPinch && !bubbles.isEmpty() && lastLayer==LAYER_BUBBLE && !picture.hitCharacter(x,y)) return LAYER_BUBBLE;
             if (picture.hitCharacter(x,y)) return LAYER_CHAR;
             return LAYER_BG;
+        }
+        void showScaleHint() {
+            if (activeLayer==LAYER_BUBBLE || activeLayer==LAYER_BUBBLE_RESIZE) {
+                if (!bubbles.isEmpty()) hint.setText("气泡 "+Math.round(bubbles.get(index).scale*100)+"%");
+            } else if (activeLayer==LAYER_CHAR) {
+                hint.setText("小猫 "+Math.round(charScale*100)+"%");
+            } else {
+                hint.setText("背景 "+Math.round(bgScale*100)+"%");
+            }
         }
         Stage() {
             super(MainActivity.this);
             setContentDescription("小猫预览，可直接拖动或缩放气泡、小猫和背景");
+            handleFill.setColor(ACCENT);
+            handleStroke.setStyle(Paint.Style.STROKE);
+            handleStroke.setColor(Color.WHITE);
+            handleStroke.setStrokeWidth(3.2f);
+            canvasBorder.setStyle(Paint.Style.STROKE);
+            canvasBorder.setColor(0x22000000);
+            canvasBorder.setStrokeWidth(2f);
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
                     outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(16));
@@ -1500,29 +1547,35 @@ public final class MainActivity extends Activity {
                 @Override public boolean onScaleBegin(ScaleGestureDetector d) {
                     if (busy || player!=null) return false;
                     float fx=d.getFocusX()*picture.canvasW/getWidth(), fy=d.getFocusY()*picture.canvasH/getHeight();
-                    activeLayer=pickLayer(fx,fy);
+                    activeLayer=pickLayer(fx,fy,true);
+                    if (activeLayer==LAYER_BG && whiteCanvas && !bubbles.isEmpty()) activeLayer=LAYER_BUBBLE;
                     scaling=true; dragging=false;
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
                 @Override public boolean onScale(ScaleGestureDetector d) {
-                    float factor=d.getScaleFactor();
-                    if (activeLayer==LAYER_BUBBLE && !bubbles.isEmpty()) {
+                    float raw=d.getScaleFactor();
+                    if (Math.abs(raw-1f)<0.002f) return true;
+                    float factor=Math.max(0.88f,Math.min(1.14f,raw));
+                    if ((activeLayer==LAYER_BUBBLE || activeLayer==LAYER_BUBBLE_RESIZE) && !bubbles.isEmpty()) {
                         Speech.Bubble b=bubbles.get(index);
-                        b.scale=Math.max(0.65f,Math.min(1.5f,b.scale*factor));
+                        b.scale=Math.max(0.55f,Math.min(1.85f,b.scale*factor));
                     } else if (activeLayer==LAYER_CHAR && picture.character!=null) {
                         picture.setCharacterTransform(charX,charY,charScale*factor,charFlip);
                         charScale=picture.charScale;
-                    } else {
+                    } else if (!whiteCanvas) {
                         picture.setBackgroundTransform(bgScale*factor,bgOffsetX,bgOffsetY);
                         bgScale=picture.bgScale; bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
                     }
+                    showScaleHint();
                     invalidate();
                     return true;
                 }
                 @Override public void onScaleEnd(ScaleGestureDetector d) {
                     scaling=false;
+                    lastLayer=activeLayer==LAYER_BUBBLE_RESIZE?LAYER_BUBBLE:activeLayer;
                     getParent().requestDisallowInterceptTouchEvent(false);
+                    resetHint();
                     remember();
                 }
             });
@@ -1560,7 +1613,14 @@ public final class MainActivity extends Activity {
                         active=s; pos=at+s.length();
                     }
                     picture.bubble(c,b,active,0);
+                    // Preview-only subtle corner resize dot for effortless 1-finger scaling.
+                    float[] hp=bubbleHandlePos(b);
+                    float r=11f;
+                    handleFill.setColor(ACCENT);
+                    c.drawCircle(hp[0],hp[1],r,handleFill);
+                    c.drawCircle(hp[0],hp[1],r,handleStroke);
                 }
+                if (whiteCanvas) c.drawRect(1,1,picture.canvasW-1,picture.canvasH-1,canvasBorder);
             }
             c.restore();
         }
@@ -1572,8 +1632,13 @@ public final class MainActivity extends Activity {
             switch(e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     if(player!=null) {stop();return true;}
-                    activeLayer=pickLayer(x,y);
-                    if (activeLayer==LAYER_BUBBLE) {
+                    activeLayer=pickLayer(x,y,false);
+                    if (activeLayer==LAYER_BUBBLE_RESIZE && !bubbles.isEmpty()) {
+                        Speech.Bubble b=bubbles.get(index);
+                        startDist=Math.max(24f,(float)Math.hypot(x-b.x,y-b.y));
+                        startScale=b.scale;
+                        showScaleHint();
+                    } else if (activeLayer==LAYER_BUBBLE) {
                         Speech.Bubble b=bubbles.get(index);
                         offsetX=x-b.x; offsetY=y-b.y;
                     } else if (activeLayer==LAYER_CHAR) {
@@ -1588,14 +1653,19 @@ public final class MainActivity extends Activity {
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (dragging && e.getPointerCount()==1) {
-                        if (activeLayer==LAYER_BUBBLE && !bubbles.isEmpty()) {
+                        if (activeLayer==LAYER_BUBBLE_RESIZE && !bubbles.isEmpty()) {
+                            Speech.Bubble b=bubbles.get(index);
+                            float curDist=Math.max(12f,(float)Math.hypot(x-b.x,y-b.y));
+                            b.scale=Math.max(0.55f,Math.min(1.85f,startScale*(curDist/startDist)));
+                            showScaleHint();
+                        } else if (activeLayer==LAYER_BUBBLE && !bubbles.isEmpty()) {
                             Speech.Bubble b=bubbles.get(index);
                             b.x=Math.max(70,Math.min(picture.canvasW-70,x-offsetX));
                             b.y=Math.max(54,Math.min(picture.canvasH-54,y-offsetY));
                         } else if (activeLayer==LAYER_CHAR && picture.character!=null) {
                             picture.setCharacterTransform(x-offsetX,y-offsetY,charScale,charFlip);
                             charX=picture.charX; charY=picture.charY;
-                        } else {
+                        } else if (!whiteCanvas) {
                             picture.setBackgroundTransform(bgScale,bgOffsetX+(x-lastX),bgOffsetY+(y-lastY));
                             bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
                             lastX=x; lastY=y;
@@ -1606,7 +1676,9 @@ public final class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     dragging=false;
+                    lastLayer=activeLayer==LAYER_BUBBLE_RESIZE?LAYER_BUBBLE:activeLayer;
                     getParent().requestDisallowInterceptTouchEvent(false);
+                    resetHint();
                     remember(); break;
             }
             return true;
