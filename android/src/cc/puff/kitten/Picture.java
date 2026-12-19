@@ -9,15 +9,21 @@ import java.util.*;
 final class Picture {
     static final int SIDE=576;
     final Bitmap cat, frame;
+    Bitmap character;
     final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     final Path mask=new Path();
     final TextPaint letters=new TextPaint(Paint.ANTI_ALIAS_FLAG);
     float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
+    float charX=SIDE/2f, charY=390f, charScale=1f;
+    boolean charFlip=false;
 
     Picture(AssetManager assets) throws IOException {
-        this(assets, null);
+        this(assets, null, null, null);
     }
     Picture(AssetManager assets, File customBg) throws IOException {
+        this(assets, customBg, null, null);
+    }
+    Picture(AssetManager assets, File customBg, File customChar, String charPreset) throws IOException {
         try (InputStream in=assets.open("kitten.png"); InputStream original=assets.open("frame.png")) {
             Bitmap loaded=null;
             if (customBg!=null && customBg.isFile()) {
@@ -26,6 +32,7 @@ final class Picture {
             cat=loaded!=null ? loaded : BitmapFactory.decodeStream(in);
             frame=BitmapFactory.decodeStream(original);
         }
+        loadCharacter(assets, customChar, charPreset);
         // Inside contour of the empty balloon in frame zero, in source coordinates.
         mask.moveTo(85,96);
         mask.lineTo(88,81); mask.lineTo(99,59); mask.lineTo(116,43);
@@ -43,6 +50,45 @@ final class Picture {
         letters.setFakeBoldText(true);
     }
 
+    void loadCharacter(AssetManager assets, File customChar, String charPreset) {
+        character=null;
+        if (charPreset!=null && !charPreset.isEmpty()) {
+            try (InputStream in=assets.open("chars/"+charPreset)) {
+                character=BitmapFactory.decodeStream(in);
+            } catch (IOException ignored) {}
+        }
+        if (character==null && customChar!=null && customChar.isFile()) {
+            character=BitmapFactory.decodeFile(customChar.getPath());
+        }
+    }
+    void setCharacterTransform(float x, float y, float scale, boolean flip) {
+        charX=Math.max(40,Math.min(SIDE-40,x));
+        charY=Math.max(40,Math.min(SIDE-20,y));
+        charScale=Math.max(0.3f,Math.min(2.4f,scale));
+        charFlip=flip;
+    }
+    private float[] charDrawSize() {
+        if (character==null) return new float[]{0,0};
+        float bw=character.getWidth(), bh=character.getHeight();
+        float base=260f/Math.max(1f,Math.max(bw,bh));
+        return new float[]{bw*base*charScale, bh*base*charScale};
+    }
+    boolean hitCharacter(float x, float y) {
+        if (character==null) return false;
+        float[] sz=charDrawSize();
+        return Math.abs(x-charX)<sz[0]/2f && Math.abs(y-charY)<sz[1]/2f;
+    }
+    void characterLayer(Canvas canvas, int sample) {
+        if (character==null) return;
+        double clock=sample/(double)Speech.RATE;
+        float dy=(float)(2.4*Math.sin(clock*1.9));
+        float[] sz=charDrawSize();
+        canvas.save();
+        canvas.translate(charX,charY+dy);
+        if (charFlip) canvas.scale(-1f,1f);
+        canvas.drawBitmap(character,null,new RectF(-sz[0]/2f,-sz[1]/2f,sz[0]/2f,sz[1]/2f),ink);
+        canvas.restore();
+    }
     void setBackgroundTransform(float scale, float ox, float oy) {
         bgScale=Math.max(1f,Math.min(3f,scale));
         float maxShift=(SIDE*(bgScale-1f))/2f;
@@ -95,6 +141,7 @@ final class Picture {
     }
     void draw(Canvas canvas,Speech.Movie movie,int sample) {
         background(canvas);
+        characterLayer(canvas,sample);
         Speech.Page page=movie.at(sample);
         bubble(canvas,page.bubble,page.shown(sample),sample);
     }

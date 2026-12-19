@@ -62,11 +62,14 @@ public final class MainActivity extends Activity {
         return new AlertDialog.Builder(this,
             darkMode?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
     }
-    static final int REQ_IMAGE=1001;
+    static final int REQ_IMAGE=1001, REQ_CHAR=1002;
     final ArrayList<Speech.Bubble> bubbles=new ArrayList<>();
     final ExecutorService work=Executors.newSingleThreadExecutor();
     int index=0, voiceStyle=Speech.STYLE_CUTE;
     float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
+    float charX=Picture.SIDE/2f, charY=390f, charScale=1f;
+    boolean charFlip=false;
+    String charPreset="";
     volatile Speech speech;
     Picture picture;
     Stage stage;
@@ -229,15 +232,32 @@ public final class MainActivity extends Activity {
     void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
 
     File customBgFile() { return new File(getFilesDir(),"custom_bg.jpg"); }
+    File customCharFile() { return new File(getFilesDir(),"custom_char.png"); }
+    Picture makePicture() throws IOException {
+        Picture p=new Picture(getAssets(),customBgFile(),customCharFile(),charPreset);
+        p.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+        p.setCharacterTransform(charX,charY,charScale,charFlip);
+        return p;
+    }
+    String[] listCharPresets() {
+        try {
+            String[] names=getAssets().list("chars");
+            if (names==null) return new String[0];
+            ArrayList<String> out=new ArrayList<>();
+            for (String n:names) {
+                String lower=n.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg")) out.add(n);
+            }
+            Collections.sort(out);
+            return out.toArray(new String[0]);
+        } catch (IOException e) { return new String[0]; }
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         initPalette();
-        try {
-            picture=new Picture(getAssets(),customBgFile());
-            picture.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
-        }
-        catch (IOException e) { throw new IllegalStateException(e); }
         restore();
+        try { picture=makePicture(); }
+        catch (IOException e) { throw new IllegalStateException(e); }
         root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -275,7 +295,7 @@ public final class MainActivity extends Activity {
         themeChip.setOnClickListener(w->{if(!busy)chooseTheme();});
         titleWrap.addView(themeChip);
         header.addView(titleWrap,grow(48));
-        TextView bgBtn=button("换背景",TONAL,TEXT,18,11,this::chooseBackground);
+        TextView bgBtn=button("素材",TONAL,TEXT,18,11,this::chooseMedia);
         bgBtn.setTextSize(13);
         setStartIcon(bgBtn,R.drawable.ic_image,5,TEXT);
         header.addView(bgBtn,-2,dp(36));
@@ -294,7 +314,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout hintWrap=row();
         hintWrap.setGravity(Gravity.CENTER);
-        hint=text("拖动气泡或背景调整 · 双指缩放",12,MUTED,false);
+        hint=text("拖动气泡 / 小猫 / 背景 · 双指缩放",12,MUTED,false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(dp(12),0,dp(12),0);
         hintWrap.addView(hint,-2,dp(24));
@@ -436,34 +456,75 @@ public final class MainActivity extends Activity {
                 recreate();
             }).show();
     }
-    void chooseBackground() {
+    void chooseMedia() {
         stop(); hideKeyboard();
-        if (customBgFile().isFile()) {
-            dialogBuilder().setTitle("背景图片")
-                .setItems(new String[]{"从相册选择图片","恢复默认小猫"},(d,which)->{
-                    if (which==0) openImagePicker();
-                    else resetBackground();
-                }).show();
-        } else {
-            openImagePicker();
+        ArrayList<String> items=new ArrayList<>();
+        ArrayList<Runnable> actions=new ArrayList<>();
+        items.add("上传小猫人物（支持抠图）");
+        actions.add(()->openPicker(REQ_CHAR));
+        String[] presets=listCharPresets();
+        if (presets.length>0) {
+            items.add("选择预设小猫");
+            actions.add(()->chooseCharPreset(presets));
         }
+        if (picture.character!=null) {
+            items.add("翻转小猫人物");
+            actions.add(()->{
+                charFlip=!charFlip;
+                picture.setCharacterTransform(charX,charY,charScale,charFlip);
+                remember(); stage.invalidate();
+            });
+            items.add("清除小猫人物");
+            actions.add(this::clearCharacter);
+        }
+        items.add("上传背景图片");
+        actions.add(()->openPicker(REQ_IMAGE));
+        if (customBgFile().isFile()) {
+            items.add("恢复默认背景");
+            actions.add(this::resetBackground);
+        }
+        dialogBuilder().setTitle("图层素材")
+            .setItems(items.toArray(new String[0]),(d,which)->actions.get(which).run())
+            .show();
     }
-    void openImagePicker() {
+    void chooseCharPreset(String[] presets) {
+        String[] labels=new String[presets.length];
+        for (int i=0;i<presets.length;i++) {
+            String s=presets[i];
+            int dot=s.lastIndexOf('.');
+            labels[i]=dot>0 ? s.substring(0,dot) : s;
+        }
+        dialogBuilder().setTitle("选择预设小猫")
+            .setItems(labels,(d,which)->{
+                charPreset=presets[which];
+                charX=Picture.SIDE/2f; charY=390f; charScale=1f; charFlip=false;
+                customCharFile().delete();
+                remember();
+                try { picture=makePicture(); stage.invalidate(); toast("已切换小猫人物"); }
+                catch (IOException e) { toast("加载失败："+e.getMessage()); }
+            }).show();
+    }
+    void openPicker(int req) {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
-        try { startActivityForResult(intent,REQ_IMAGE); }
+        try { startActivityForResult(intent,req); }
         catch(ActivityNotFoundException e) { toast("无法打开系统相册"); }
+    }
+    void clearCharacter() {
+        charPreset="";
+        customCharFile().delete();
+        try { picture=makePicture(); remember(); stage.invalidate(); toast("已清除小猫人物"); }
+        catch (IOException e) { toast("清除失败："+e.getMessage()); }
     }
     void resetBackground() {
         customBgFile().delete();
         bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
         remember();
         try {
-            picture=new Picture(getAssets(),null);
-            picture.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+            picture=makePicture();
             stage.invalidate();
-            toast("已恢复默认小猫背景");
+            toast("已恢复默认背景");
         }
         catch (IOException e) { toast("恢复失败："+e.getMessage()); }
     }
@@ -474,19 +535,189 @@ public final class MainActivity extends Activity {
         b.flip=!b.flip;
         update();
     }
+    Bitmap decodeOriented(Uri uri, int maxSide) throws IOException {
+        BitmapFactory.Options bounds=new BitmapFactory.Options();
+        bounds.inJustDecodeBounds=true;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in==null) throw new IOException("无法读取图片");
+            BitmapFactory.decodeStream(in,null,bounds);
+        }
+        if (bounds.outWidth<=0 || bounds.outHeight<=0) throw new IOException("不支持的图片格式");
+        int sample=1;
+        int longest=Math.max(bounds.outWidth,bounds.outHeight);
+        while (longest/(sample*2)>=maxSide) sample*=2;
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inSampleSize=sample;
+        Bitmap raw;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in==null) throw new IOException("无法读取图片");
+            raw=BitmapFactory.decodeStream(in,null,opts);
+        }
+        if (raw==null) throw new IOException("无法解码图片");
+        int deg=0;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in!=null) {
+                int orientation=new ExifInterface(in).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
+                if (orientation==ExifInterface.ORIENTATION_ROTATE_90) deg=90;
+                else if (orientation==ExifInterface.ORIENTATION_ROTATE_180) deg=180;
+                else if (orientation==ExifInterface.ORIENTATION_ROTATE_270) deg=270;
+            }
+        } catch (Exception ignored) {}
+        Bitmap rotated=raw;
+        if (deg!=0) {
+            Matrix m=new Matrix(); m.postRotate(deg);
+            rotated=Bitmap.createBitmap(raw,0,0,raw.getWidth(),raw.getHeight(),m,true);
+            if (rotated!=raw) raw.recycle();
+        }
+        return Cutout.fitMaxSide(rotated,maxSide);
+    }
+    void showCutoutDialog(final Bitmap src) {
+        final boolean hasAlpha=Cutout.hasTransparency(src);
+        final int[] mode={hasAlpha ? Cutout.MODE_ORIGINAL : Cutout.MODE_STANDARD};
+        final Bitmap[] current={Cutout.process(src,mode[0])};
+        final Bitmap checker=Cutout.checkerboard(dp(220),dp(12));
+
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(18),dp(14),dp(18),dp(8));
+
+        FrameLayout previewWrap=new FrameLayout(this);
+        previewWrap.setBackground(cardBg(CARD,CARD_BORDER,16));
+        ImageView checkerView=new ImageView(this);
+        checkerView.setImageBitmap(checker);
+        checkerView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        checkerView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(14));
+            }
+        });
+        checkerView.setClipToOutline(true);
+        previewWrap.addView(checkerView,new FrameLayout.LayoutParams(dp(220),dp(220)));
+
+        ImageView img=new ImageView(this);
+        img.setImageBitmap(current[0]);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setPadding(dp(10),dp(10),dp(10),dp(10));
+        previewWrap.addView(img,new FrameLayout.LayoutParams(dp(220),dp(220)));
+        box.addView(previewWrap);
+
+        TextView note=text(hasAlpha?"已检测到透明通道，保留原图":"可切换抠图强度（纯色/浅色背景效果最好）",12,MUTED,false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(0,dp(10),0,dp(8));
+        box.addView(note);
+
+        LinearLayout modesRow=row();
+        modesRow.setGravity(Gravity.CENTER);
+        final TextView[] pills=new TextView[Cutout.MODE_NAMES.length];
+        Runnable paintPills=()->{
+            for (int i=0;i<pills.length;i++) {
+                boolean sel=i==mode[0];
+                pills[i].setBackground(rippleBg(sel?ACCENT:TONAL,14));
+                pills[i].setTextColor(sel?Color.WHITE:TEXT);
+            }
+        };
+        for (int i=0;i<Cutout.MODE_NAMES.length;i++) {
+            final int m=i;
+            TextView p=text(Cutout.MODE_NAMES[i],13,TEXT,true);
+            p.setGravity(Gravity.CENTER);
+            p.setPadding(dp(12),dp(6),dp(12),dp(6));
+            p.setClickable(true); p.setFocusable(true);
+            p.setOnClickListener(v->{
+                if (mode[0]==m) return;
+                mode[0]=m;
+                paintPills.run();
+                work.execute(()->{
+                    Bitmap next=Cutout.process(src,m);
+                    runOnUiThread(()->{
+                        if (current[0]!=null && current[0]!=src && !current[0].isRecycled()) current[0].recycle();
+                        current[0]=next;
+                        img.setImageBitmap(next);
+                    });
+                });
+            });
+            pills[i]=p;
+            modesRow.addView(p);
+            if (i+1<Cutout.MODE_NAMES.length) gap(modesRow,6);
+        }
+        paintPills.run();
+        if (!hasAlpha) box.addView(modesRow);
+
+        AlertDialog dialog=dialogBuilder().setTitle("小猫人物抠图")
+            .setView(box)
+            .setNegativeButton("取消",(d,k)->{
+                if (current[0]!=null && current[0]!=src && !current[0].isRecycled()) current[0].recycle();
+                if (!src.isRecycled()) src.recycle();
+                if (!checker.isRecycled()) checker.recycle();
+            })
+            .setPositiveButton("使用人物",(d,k)->{
+                final Bitmap chosen=current[0];
+                work.execute(()->{
+                    try {
+                        File out=customCharFile();
+                        File tmp=new File(getFilesDir(),"custom_char.tmp");
+                        try (FileOutputStream fos=new FileOutputStream(tmp)) {
+                            if (!chosen.compress(Bitmap.CompressFormat.PNG,100,fos))
+                                throw new IOException("保存人物失败");
+                        }
+                        if (out.exists()) out.delete();
+                        if (!tmp.renameTo(out)) throw new IOException("写入人物失败");
+                        charPreset="";
+                        charX=Picture.SIDE/2f; charY=390f; charScale=1f; charFlip=false;
+                        final Picture next=makePicture();
+                        runOnUiThread(()->{
+                            picture=next;
+                            remember();
+                            stage.invalidate();
+                            toast("小猫人物已添加，可直接拖动缩放");
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(()->toast("保存失败："+e.getMessage()));
+                    } finally {
+                        if (chosen!=null && chosen!=src && !chosen.isRecycled()) chosen.recycle();
+                        if (!src.isRecycled()) src.recycle();
+                        if (!checker.isRecycled()) checker.recycle();
+                    }
+                });
+            }).create();
+        dialog.setCancelable(false);
+        dialog.show();
+    }
     @Override protected void onActivityResult(int req,int res,Intent data) {
         super.onActivityResult(req,res,data);
-        if (req!=REQ_IMAGE || res!=RESULT_OK || data==null || data.getData()==null) return;
+        if ((req!=REQ_IMAGE && req!=REQ_CHAR) || res!=RESULT_OK || data==null || data.getData()==null) return;
         final Uri uri=data.getData();
+        if (req==REQ_CHAR) {
+            busy=true;
+            hint.setText("正在读取小猫图片…");
+            work.execute(()->{
+                try {
+                    final Bitmap src=decodeOriented(uri,640);
+                    runOnUiThread(()->{
+                        busy=false;
+                        resetHint();
+                        showCutoutDialog(src);
+                    });
+                } catch (Exception e) {
+                    android.util.Log.e("Kitten","Char load error",e);
+                    runOnUiThread(()->{
+                        busy=false;
+                        resetHint();
+                        toast("图片读取失败："+e.getMessage());
+                    });
+                }
+            });
+            return;
+        }
         busy=true;
         hint.setText("正在处理图片…");
         work.execute(()->{
             try {
                 saveCustomBackground(uri);
-                final Picture next=new Picture(getAssets(),customBgFile());
+                bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
+                final Picture next=makePicture();
                 runOnUiThread(()->{
-                    bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
-                    next.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
                     picture=next;
                     busy=false;
                     remember();
@@ -586,7 +817,7 @@ public final class MainActivity extends Activity {
     }
     final Runnable reset=this::resetHint;
     void resetHint() {
-        hint.setText("拖动气泡或背景调整 · 双指缩放");
+        hint.setText("拖动气泡 / 小猫 / 背景 · 双指缩放");
         hint.setTextColor(MUTED);
         hint.setBackground(null);
         hint.setOnClickListener(null);
@@ -668,8 +899,7 @@ public final class MainActivity extends Activity {
         File file=File.createTempFile("clip",".mp4",getCacheDir());
         try {
             // Separate Paint/Canvas state for the worker.
-            Picture exportPic=new Picture(getAssets(),customBgFile());
-            exportPic.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+            Picture exportPic=makePicture();
             new Exporter(file).write(exportPic,movie,
                 percent->runOnUiThread(()->save.setText("导出中 "+percent+"%")));
             ContentResolver cr=getContentResolver();
@@ -705,6 +935,11 @@ public final class MainActivity extends Activity {
             .putFloat("bg_scale",bgScale)
             .putFloat("bg_ox",bgOffsetX)
             .putFloat("bg_oy",bgOffsetY)
+            .putFloat("char_x",charX)
+            .putFloat("char_y",charY)
+            .putFloat("char_scale",charScale)
+            .putBoolean("char_flip",charFlip)
+            .putString("char_preset",charPreset)
             .apply();
     }
     void restore() {
@@ -712,6 +947,11 @@ public final class MainActivity extends Activity {
         bgScale=Math.max(1f,Math.min(3f,getPreferences(0).getFloat("bg_scale",1f)));
         bgOffsetX=getPreferences(0).getFloat("bg_ox",0f);
         bgOffsetY=getPreferences(0).getFloat("bg_oy",0f);
+        charX=getPreferences(0).getFloat("char_x",Picture.SIDE/2f);
+        charY=getPreferences(0).getFloat("char_y",390f);
+        charScale=Math.max(0.3f,Math.min(2.4f,getPreferences(0).getFloat("char_scale",1f)));
+        charFlip=getPreferences(0).getBoolean("char_flip",false);
+        charPreset=getPreferences(0).getString("char_preset","");
         try {
             JSONArray data=new JSONArray(getPreferences(0).getString("draft",""));
             for (int i=0;i<data.length();i++) {
@@ -755,17 +995,24 @@ public final class MainActivity extends Activity {
     }
 
     final class Stage extends View {
+        static final int LAYER_BG=0, LAYER_CHAR=1, LAYER_BUBBLE=2;
         float offsetX,offsetY,lastX,lastY;
-        boolean dragging,scaling,targetBg;
+        boolean dragging,scaling;
+        int activeLayer=LAYER_BG;
         final ScaleGestureDetector pincher;
         boolean hitBubble(float x, float y) {
             if (bubbles.isEmpty()) return false;
             Speech.Bubble b=bubbles.get(index);
             return Math.abs(x-b.x)<102*b.scale && Math.abs(y-b.y)<96*b.scale;
         }
+        int pickLayer(float x, float y) {
+            if (hitBubble(x,y)) return LAYER_BUBBLE;
+            if (picture.hitCharacter(x,y)) return LAYER_CHAR;
+            return LAYER_BG;
+        }
         Stage() {
             super(MainActivity.this);
-            setContentDescription("小猫预览，可直接拖动或缩放气泡和背景");
+            setContentDescription("小猫预览，可直接拖动或缩放气泡、小猫和背景");
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
                     outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(16));
@@ -776,20 +1023,22 @@ public final class MainActivity extends Activity {
                 @Override public boolean onScaleBegin(ScaleGestureDetector d) {
                     if (busy || player!=null) return false;
                     float fx=d.getFocusX()*576/getWidth(), fy=d.getFocusY()*576/getHeight();
-                    targetBg=!hitBubble(fx,fy);
+                    activeLayer=pickLayer(fx,fy);
                     scaling=true; dragging=false;
                     return true;
                 }
                 @Override public boolean onScale(ScaleGestureDetector d) {
                     float factor=d.getScaleFactor();
-                    if (targetBg || bubbles.isEmpty()) {
+                    if (activeLayer==LAYER_BUBBLE && !bubbles.isEmpty()) {
+                        Speech.Bubble b=bubbles.get(index);
+                        b.scale=Math.max(0.65f,Math.min(1.5f,b.scale*factor));
+                    } else if (activeLayer==LAYER_CHAR && picture.character!=null) {
+                        picture.setCharacterTransform(charX,charY,charScale*factor,charFlip);
+                        charScale=picture.charScale;
+                    } else {
                         picture.setBackgroundTransform(bgScale*factor,bgOffsetX,bgOffsetY);
                         bgScale=picture.bgScale; bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
-                        invalidate();
-                        return true;
                     }
-                    Speech.Bubble b=bubbles.get(index);
-                    b.scale=Math.max(0.65f,Math.min(1.5f,b.scale*factor));
                     invalidate();
                     return true;
                 }
@@ -813,6 +1062,7 @@ public final class MainActivity extends Activity {
                 else postInvalidateOnAnimation();
             } else {
                 picture.background(c);
+                picture.characterLayer(c,0);
                 if (!bubbles.isEmpty()) {
                     Speech.Bubble b=bubbles.get(index);
                     List<String> parts=Speech.split(b.text);
@@ -837,28 +1087,32 @@ public final class MainActivity extends Activity {
             switch(e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     if(player!=null) {stop();return true;}
-                    if (hitBubble(x,y)) {
+                    activeLayer=pickLayer(x,y);
+                    if (activeLayer==LAYER_BUBBLE) {
                         Speech.Bubble b=bubbles.get(index);
-                        targetBg=false;
                         offsetX=x-b.x; offsetY=y-b.y;
-                        dragging=true;
+                    } else if (activeLayer==LAYER_CHAR) {
+                        offsetX=x-charX; offsetY=y-charY;
+                        hideKeyboard();
                     } else {
-                        targetBg=true;
                         lastX=x; lastY=y;
-                        dragging=true;
                         hideKeyboard();
                     }
+                    dragging=true;
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (dragging && e.getPointerCount()==1) {
-                        if (targetBg) {
-                            picture.setBackgroundTransform(bgScale,bgOffsetX+(x-lastX),bgOffsetY+(y-lastY));
-                            bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
-                            lastX=x; lastY=y;
-                        } else if (!bubbles.isEmpty()) {
+                        if (activeLayer==LAYER_BUBBLE && !bubbles.isEmpty()) {
                             Speech.Bubble b=bubbles.get(index);
                             b.x=Math.max(80,Math.min(496,x-offsetX));
                             b.y=Math.max(60,Math.min(480,y-offsetY));
+                        } else if (activeLayer==LAYER_CHAR && picture.character!=null) {
+                            picture.setCharacterTransform(x-offsetX,y-offsetY,charScale,charFlip);
+                            charX=picture.charX; charY=picture.charY;
+                        } else {
+                            picture.setBackgroundTransform(bgScale,bgOffsetX+(x-lastX),bgOffsetY+(y-lastY));
+                            bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
+                            lastX=x; lastY=y;
                         }
                         invalidate();
                     }
