@@ -399,7 +399,7 @@ public final class MainActivity extends Activity {
         play=button("播放预览",TONAL,TEXT,26,12,this::preview);
         play.setTextSize(15);
         setStartIcon(play,R.drawable.ic_play,6,TEXT);
-        save=button("导出视频",ACCENT,Color.WHITE,26,14,this::export);
+        save=button("导出",ACCENT,Color.WHITE,26,14,this::chooseExport);
         save.setTextSize(15);
         setStartIcon(save,R.drawable.ic_export,6,Color.WHITE);
         actions.addView(play,grow(52)); gap(actions,10);
@@ -884,7 +884,15 @@ public final class MainActivity extends Activity {
         if (play!=null) { play.setText("播放预览"); setStartIcon(play,R.drawable.ic_play,6,TEXT); }
         if (stage!=null) stage.invalidate();
     }
-    void export() {
+    void chooseExport() {
+        stop(); hideKeyboard();
+        dialogBuilder().setTitle("导出格式")
+            .setItems(new String[]{"MP4 视频（带语音）","GIF 动图（表情包，无声）"},(d,which)->{
+                if (which==0) export(false);
+                else export(true);
+            }).show();
+    }
+    void export(final boolean asGif) {
         stop(); hideKeyboard();
         final Speech.Movie movie;
         try { movie=speech.prepare(bubbles,voiceStyle); }
@@ -894,29 +902,75 @@ public final class MainActivity extends Activity {
         setStartIcon(save,0,0,Color.WHITE); save.setText("导出中 0%"); save.setPadding(dp(14),0,dp(14),0);
         work.execute(()->{
             try {
-                Uri uri=publish(movie);
+                final Uri uri=asGif ? publishGif(movie) : publish(movie);
                 runOnUiThread(()->{
                     if (isDestroyed()) return;
                     dialogBuilder().setTitle("已保存到相册")
-                        .setMessage("视频在 Movies / 猫猫说 文件夹中。")
-                        .setNegativeButton("完成",null).setPositiveButton("播放视频",(d,k)->{
-                            try {startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"video/mp4")
+                        .setMessage(asGif?"GIF 已保存在 Pictures / 猫猫说 文件夹中。":"视频在 Movies / 猫猫说 文件夹中。")
+                        .setNegativeButton("完成",null).setPositiveButton(asGif?"查看动图":"播放视频",(d,k)->{
+                            try {startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,asGif?"image/gif":"video/mp4")
                                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}
                             catch(ActivityNotFoundException e) {toast("请在相册中打开");}
                         }).show();
                 });
-            } catch(Exception e) {
+            } catch(Throwable e) {
                 android.util.Log.e("Kitten","Export error",e);
-                runOnUiThread(()->toast("导出失败："+e.getMessage()));
+                runOnUiThread(()->{ if (!isDestroyed()) toast("导出失败："+e.getMessage()); });
             } finally {
                 runOnUiThread(()->{
                     busy=false; enable(true);
                     input.setEnabled(true); input.setBackground(inputBackground(input.hasFocus(),true));
                     setStartIcon(save,R.drawable.ic_export,6,Color.WHITE);
-                    save.setText("导出视频"); save.setPadding(dp(14),0,dp(14),dp(2));
+                    save.setText("导出"); save.setPadding(dp(14),0,dp(14),dp(2));
                 });
             }
         });
+    }
+    Uri publishGif(Speech.Movie movie) throws IOException {
+        final int side=360, fps=12;
+        final int delayCs=Math.round(100f/fps); // ~80ms per frame
+        final int stepSamples=Speech.RATE/fps;
+        final int totalFrames=Math.max(1,(movie.samples()+stepSamples-1)/stepSamples);
+        File file=File.createTempFile("clip",".gif",getCacheDir());
+        Bitmap frameBmp=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(frameBmp);
+        canvas.scale(side/(float)Picture.SIDE,side/(float)Picture.SIDE);
+        int[] pixels=new int[side*side];
+        try {
+            Picture exportPic=makePicture();
+            try (FileOutputStream fos=new FileOutputStream(file)) {
+                GifEncoder gif=new GifEncoder(fos,side,side);
+                for (int i=0;i<totalFrames;i++) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                    exportPic.draw(canvas,movie,i*stepSamples);
+                    frameBmp.getPixels(pixels,0,side,0,0,side,side);
+                    gif.addFrame(pixels,delayCs);
+                    final int pct=(i+1)*98/totalFrames;
+                    runOnUiThread(()->save.setText("导出中 "+pct+"%"));
+                }
+                gif.finish();
+            }
+            ContentResolver cr=getContentResolver();
+            ContentValues values=new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME,"猫猫说_"+System.currentTimeMillis()+".gif");
+            values.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/猫猫说");
+            values.put(MediaStore.Images.Media.MIME_TYPE,"image/gif");
+            values.put(MediaStore.Images.Media.IS_PENDING,1);
+            Uri uri=cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            if (uri==null) throw new IOException("无法创建 GIF 文件");
+            try {
+                try (InputStream in=new FileInputStream(file);OutputStream out=cr.openOutputStream(uri)) {
+                    byte[] buffer=new byte[65536]; int n;
+                    while ((n=in.read(buffer))!=-1) out.write(buffer,0,n);
+                }
+                values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0);
+                if (cr.update(uri,values,null,null)!=1) throw new IOException("GIF 未保存");
+                return uri;
+            } catch (Exception e) { cr.delete(uri,null,null); throw e; }
+        } finally {
+            frameBmp.recycle();
+            file.delete();
+        }
     }
     Uri publish(Speech.Movie movie) throws IOException {
         File file=File.createTempFile("clip",".mp4",getCacheDir());
