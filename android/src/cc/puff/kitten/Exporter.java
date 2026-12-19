@@ -94,8 +94,10 @@ final class Exporter {
 
     void write(Picture picture,Speech.Movie movie,IntConsumer progress) throws IOException {
         try {
+            int outW=Picture.EXPORT_W[picture.aspectIndex];
+            int outH=Picture.EXPORT_H[picture.aspectIndex];
             audio(movie.pcm);
-            MediaFormat format=MediaFormat.createVideoFormat("video/avc",SIDE,SIDE);
+            MediaFormat format=MediaFormat.createVideoFormat("video/avc",outW,outH);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             format.setInteger(MediaFormat.KEY_FRAME_RATE,FPS);
             format.setInteger(MediaFormat.KEY_BIT_RATE,3200000);
@@ -104,7 +106,7 @@ final class Exporter {
             try {
                 codec.configure(format,null,null,CONFIGURE_FLAG_ENCODE);
                 Surface surface=codec.createInputSurface();
-                try (Frames frames=new Frames(surface)) {
+                try (Frames frames=new Frames(surface,outW,outH,picture.canvasW,picture.canvasH)) {
                     codec.start();
                     int n=(movie.samples()+SAMPLES-1)/SAMPLES;
                     for (int i=0;i<n;i++) {
@@ -135,8 +137,8 @@ final class Exporter {
         final EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
         final EGLContext context;
         final EGLSurface window;
-        final Bitmap bitmap=Bitmap.createBitmap(SIDE,SIDE,Bitmap.Config.ARGB_8888);
-        final Canvas canvas=new Canvas(bitmap);
+        final Bitmap bitmap;
+        final Canvas canvas;
         final FloatBuffer vertices=buffer(-1,1,-1,-1,1,1,1,-1);
         final FloatBuffer tex=buffer(0,0,0,1,1,0,1,1);
         static FloatBuffer buffer(float... points) {
@@ -144,7 +146,9 @@ final class Exporter {
             b.put(points).rewind();
             return b;
         }
-        Frames(Surface target) throws IOException {
+        Frames(Surface target,int outW,int outH,int srcW,int srcH) throws IOException {
+            bitmap=Bitmap.createBitmap(outW,outH,Bitmap.Config.ARGB_8888);
+            canvas=new Canvas(bitmap);
             int[] version=new int[2],count=new int[1];
             EGLConfig[] configs=new EGLConfig[1];
             int[] options={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES_BIT,
@@ -155,7 +159,7 @@ final class Exporter {
             context=eglCreateContext(display,configs[0],EGL_NO_CONTEXT,new int[]{EGL_CONTEXT_CLIENT_VERSION,1,EGL_NONE},0);
             window=eglCreateWindowSurface(display,configs[0],target,new int[]{EGL_NONE},0);
             if (!eglMakeCurrent(display,window,window,context)) throw new IOException("无法连接视频编码器");
-            GLES10.glViewport(0,0,SIDE,SIDE);
+            GLES10.glViewport(0,0,outW,outH);
             GLES10.glEnable(GLES10.GL_TEXTURE_2D);
             GLES10.glBindTexture(GLES10.GL_TEXTURE_2D,1);
             GLES10.glTexParameterf(GLES10.GL_TEXTURE_2D,GLES10.GL_TEXTURE_MIN_FILTER,GLES10.GL_LINEAR);
@@ -165,7 +169,7 @@ final class Exporter {
             GLES10.glEnableClientState(GLES10.GL_TEXTURE_COORD_ARRAY);
             GLES10.glVertexPointer(2,GLES10.GL_FLOAT,0,vertices);
             GLES10.glTexCoordPointer(2,GLES10.GL_FLOAT,0,tex);
-            canvas.scale(SIDE/576f,SIDE/576f);
+            canvas.scale(outW/(float)srcW,outH/(float)srcH);
         }
         void send(Picture picture,Speech.Movie movie,int i) throws IOException {
             picture.draw(canvas,movie,i*SAMPLES);

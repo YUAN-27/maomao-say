@@ -8,6 +8,14 @@ import java.util.*;
 
 final class Picture {
     static final int SIDE=576;
+    static final String[] ASPECT_NAMES={"1:1","4:3","3:4","16:9","9:16"};
+    static final int[] ASPECT_W={576, 576, 432, 576, 324};
+    static final int[] ASPECT_H={576, 432, 576, 324, 576};
+    static final int[] EXPORT_W={720, 720, 540, 960, 540};
+    static final int[] EXPORT_H={720, 540, 720, 540, 960};
+    static final int[] GIF_W={360, 360, 270, 400, 224};
+    static final int[] GIF_H={360, 270, 360, 224, 400};
+    int aspectIndex=0, canvasW=576, canvasH=576;
     final Bitmap cat, frame;
     Bitmap character;
     final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -16,6 +24,15 @@ final class Picture {
     float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
     float charX=SIDE/2f, charY=390f, charScale=1f;
     boolean charFlip=false;
+
+    void setAspect(int idx) {
+        aspectIndex=Math.max(0,Math.min(ASPECT_NAMES.length-1,idx));
+        canvasW=ASPECT_W[aspectIndex];
+        canvasH=ASPECT_H[aspectIndex];
+        // Re-clamp transforms inside the new canvas bounds.
+        setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+        setCharacterTransform(charX,charY,charScale,charFlip);
+    }
 
     Picture(AssetManager assets) throws IOException {
         this(assets, null, null, null);
@@ -62,8 +79,8 @@ final class Picture {
         }
     }
     void setCharacterTransform(float x, float y, float scale, boolean flip) {
-        charX=Math.max(40,Math.min(SIDE-40,x));
-        charY=Math.max(40,Math.min(SIDE-20,y));
+        charX=Math.max(36,Math.min(canvasW-36,x));
+        charY=Math.max(36,Math.min(canvasH-20,y));
         charScale=Math.max(0.3f,Math.min(2.4f,scale));
         charFlip=flip;
     }
@@ -91,20 +108,27 @@ final class Picture {
     }
     void setBackgroundTransform(float scale, float ox, float oy) {
         bgScale=Math.max(1f,Math.min(3f,scale));
-        float maxShift=(SIDE*(bgScale-1f))/2f;
-        bgOffsetX=Math.max(-maxShift,Math.min(maxShift,ox));
-        bgOffsetY=Math.max(-maxShift,Math.min(maxShift,oy));
+        float maxShiftX=(canvasW*(bgScale-1f))/2f;
+        float maxShiftY=(canvasH*(bgScale-1f))/2f;
+        // Also allow panning across the cropped overflow when source aspect differs from canvas aspect.
+        if (cat!=null) {
+            float bw=cat.getWidth(), bh=cat.getHeight();
+            if (bw>0 && bh>0) {
+                float cover=Math.max(canvasW/bw,canvasH/bh)*bgScale;
+                maxShiftX=Math.max(0f,(bw*cover-canvasW)/2f);
+                maxShiftY=Math.max(0f,(bh*cover-canvasH)/2f);
+            }
+        }
+        bgOffsetX=Math.max(-maxShiftX,Math.min(maxShiftX,ox));
+        bgOffsetY=Math.max(-maxShiftY,Math.min(maxShiftY,oy));
     }
     void background(Canvas canvas) {
-        int bw=cat.getWidth(), bh=cat.getHeight();
-        int crop=Math.min(bw,bh);
-        int left=(bw-crop)/2, top=(bh-crop)/2;
-        canvas.save();
-        canvas.translate(SIDE/2f+bgOffsetX,SIDE/2f+bgOffsetY);
-        canvas.scale(bgScale,bgScale);
-        canvas.translate(-SIDE/2f,-SIDE/2f);
-        canvas.drawBitmap(cat,new Rect(left,top,left+crop,top+crop),new Rect(0,0,SIDE,SIDE),ink);
-        canvas.restore();
+        float bw=cat.getWidth(), bh=cat.getHeight();
+        float cover=Math.max(canvasW/Math.max(1f,bw),canvasH/Math.max(1f,bh))*bgScale;
+        float dw=bw*cover, dh=bh*cover;
+        float left=(canvasW-dw)/2f+bgOffsetX;
+        float top=(canvasH-dh)/2f+bgOffsetY;
+        canvas.drawBitmap(cat,null,new RectF(left,top,left+dw,top+dh),ink);
     }
     void bubble(Canvas canvas,Speech.Bubble b,String text,int sample) {
         double clock=sample/(double) Speech.RATE;
