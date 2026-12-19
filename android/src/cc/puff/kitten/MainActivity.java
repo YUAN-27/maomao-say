@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
     Stage stage;
     EditText input;
     LinearLayout tabs, actions, root;
-    TextView count, play, save, hint, voiceBtn, aspectBtn, historyCount;
+    TextView count, play, save, hint, voiceBtn, aspectBtn, fontBtn, historyCount;
     ImageButton flipIconBtn, removeIconBtn;
     AudioTrack player;
     Speech.Movie playing;
@@ -467,6 +467,10 @@ public final class MainActivity extends Activity {
         tabs=row(); scroll.addView(tabs);
         bar.addView(scroll,grow(34));
         gap(bar,6);
+        fontBtn=button("字号",TONAL,TEXT,16,10,this::showFontSizeSheet);
+        fontBtn.setTextSize(12); fontBtn.setMinHeight(dp(34));
+        bar.addView(fontBtn,-2,dp(34));
+        gap(bar,6);
         ImageButton flipIb=makeIconBtn(R.drawable.ic_flip,"翻转气泡",TEXT,TONAL,this::flipBubble);
         flipIb.setPadding(dp(8),dp(8),dp(8),dp(8));
         bar.addView(flipIb,dp(34),dp(34));
@@ -592,6 +596,7 @@ public final class MainActivity extends Activity {
         if (bubbles.isEmpty()) tabs.addView(text("台词",14,TEXT,true));
         if (removeIconBtn!=null) removeIconBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
         if (flipIconBtn!=null) flipIconBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
+        if (fontBtn!=null) fontBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
         tabs.post(()->{
             if (index>=0 && index<tabs.getChildCount()) {
                 View v=tabs.getChildAt(index);
@@ -727,6 +732,103 @@ public final class MainActivity extends Activity {
         Speech.Bubble b=bubbles.get(index);
         b.flip=!b.flip;
         update();
+    }
+    void showFontSizeSheet() {
+        if (bubbles.isEmpty()) return;
+        stop(); hideKeyboard();
+        final Speech.Bubble b=bubbles.get(index);
+        final Dialog d=new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout sheet=new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(CARD);
+        float r=dp(24);
+        bg.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+        sheet.setBackground(bg);
+        sheet.setPadding(dp(18),dp(10),dp(18),dp(22));
+
+        View handle=new View(this);
+        handle.setBackground(pill(CARD_BORDER,3));
+        LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(dp(38),dp(4));
+        hlp.gravity=Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin=dp(12);
+        sheet.addView(handle,hlp);
+
+        LinearLayout headRow=row();
+        headRow.addView(text("文字字号",16.5f,TEXT,true),grow(28));
+        final TextView pctLabel=text(Math.round(b.fontScale*100)+"%",14,ACCENT,true);
+        headRow.addView(pctLabel);
+        sheet.addView(headRow,-1,-2);
+        gap(sheet,12);
+
+        final SeekBar slider=new SeekBar(this);
+        slider.setMax(75); // 70% .. 145%
+        slider.setProgress(Math.max(0,Math.min(75,Math.round(b.fontScale*100)-70)));
+        slider.getProgressDrawable().setTint(ACCENT);
+        slider.getThumb().setTint(ACCENT);
+        sheet.addView(slider,-1,dp(36));
+        gap(sheet,10);
+
+        final String[] pNames={"小 80%","标准 100%","大 120%","特大 135%"};
+        final float[] pVals={0.80f,1.00f,1.20f,1.35f};
+        LinearLayout presetRow=row();
+        final TextView[] pills=new TextView[pNames.length];
+        Runnable paintPills=()->{
+            int curPct=Math.round(b.fontScale*100);
+            for (int i=0;i<pills.length;i++) {
+                boolean sel=Math.abs(curPct-Math.round(pVals[i]*100))<=2;
+                pills[i].setBackground(rippleBg(sel?ACCENT:TONAL,14));
+                pills[i].setTextColor(sel?Color.WHITE:TEXT);
+            }
+        };
+        for (int i=0;i<pNames.length;i++) {
+            final float val=pVals[i];
+            TextView p=text(pNames[i],12.5f,TEXT,true);
+            p.setGravity(Gravity.CENTER);
+            p.setPadding(dp(4),dp(8),dp(4),dp(8));
+            p.setClickable(true); p.setFocusable(true);
+            p.setOnClickListener(v->{
+                b.fontScale=val;
+                slider.setProgress(Math.round(val*100)-70);
+                pctLabel.setText(Math.round(val*100)+"%");
+                paintPills.run();
+                stage.invalidate();
+                remember();
+            });
+            pills[i]=p;
+            presetRow.addView(p,new LinearLayout.LayoutParams(0,-2,1));
+            if (i+1<pNames.length) gap(presetRow,6);
+        }
+        paintPills.run();
+        sheet.addView(presetRow,-1,-2);
+
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int pct=70+progress;
+                b.fontScale=pct/100f;
+                pctLabel.setText(pct+"%");
+                paintPills.run();
+                stage.invalidate();
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) { remember(); }
+        });
+
+        d.setContentView(sheet);
+        Window dw=d.getWindow();
+        if (dw!=null) {
+            dw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dw.setGravity(Gravity.BOTTOM);
+            dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+            dw.setDimAmount(0.18f); // Light dim so live preview text remains clearly visible!
+        }
+        sheet.setTranslationY(dp(80));
+        sheet.setAlpha(0.25f);
+        d.show();
+        sheet.animate().translationY(0).alpha(1f).setDuration(180)
+            .setInterpolator(new DecelerateInterpolator(2f)).start();
     }
     Bitmap decodeOriented(Uri uri, int maxSide) throws IOException {
         BitmapFactory.Options bounds=new BitmapFactory.Options();
@@ -1078,7 +1180,8 @@ public final class MainActivity extends Activity {
             JSONArray bs=new JSONArray();
             for (Speech.Bubble b:bubbles) {
                 bs.put(new JSONArray().put(b.text).put((int)b.x).put((int)b.y)
-                    .put(Math.round(b.scale*100)/100.0).put(b.flip));
+                    .put(Math.round(b.scale*100)/100.0).put(b.flip)
+                    .put(Math.round(b.fontScale*100)/100.0));
             }
             JSONObject entry=new JSONObject()
                 .put("id",id)
@@ -1171,7 +1274,8 @@ public final class MainActivity extends Activity {
             for (int i=0;i<bs.length();i++) {
                 JSONArray a=bs.getJSONArray(i);
                 bubbles.add(new Speech.Bubble(a.getString(0),(float)a.getDouble(1),(float)a.getDouble(2),
-                    Math.max(0.55f,Math.min(1.85f,(float)a.optDouble(3,1.0))),a.optBoolean(4,false)));
+                    Math.max(0.55f,Math.min(1.85f,(float)a.optDouble(3,1.0))),a.optBoolean(4,false),
+                    Math.max(0.7f,Math.min(1.45f,(float)a.optDouble(5,1.0)))));
             }
             if (bubbles.isEmpty()) bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97));
             index=0;
@@ -1413,7 +1517,8 @@ public final class MainActivity extends Activity {
         try {
             for (Speech.Bubble b:bubbles) {
                 data.put(new JSONArray().put(b.text).put((int)b.x).put((int)b.y)
-                    .put(Math.round(b.scale*100)/100.0).put(b.flip));
+                    .put(Math.round(b.scale*100)/100.0).put(b.flip)
+                    .put(Math.round(b.fontScale*100)/100.0));
             }
         } catch (JSONException ignored) {}
         getPreferences(0).edit()
@@ -1450,8 +1555,10 @@ public final class MainActivity extends Activity {
                 JSONArray a=data.getJSONArray(i);
                 float sc=(float)a.optDouble(3,1.0);
                 boolean fl=a.optBoolean(4,false);
+                float fs=(float)a.optDouble(5,1.0);
                 bubbles.add(new Speech.Bubble(a.getString(0),a.getInt(1),a.getInt(2),
-                    Math.max(0.55f,Math.min(1.85f,sc)),fl));
+                    Math.max(0.55f,Math.min(1.85f,sc)),fl,
+                    Math.max(0.7f,Math.min(1.45f,fs))));
             }
         } catch(Throwable e) { bubbles.clear(); bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97)); }
     }

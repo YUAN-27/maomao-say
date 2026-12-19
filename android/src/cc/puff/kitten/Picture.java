@@ -160,14 +160,17 @@ final class Picture {
         canvas.restore();
         if (!text.isEmpty()) {
             StaticLayout layout=null;
-            float size=17.5f;
-            for (; size>=12.5f; size-=1f) {
+            float fs=Math.max(0.7f,Math.min(1.45f,b.fontScale));
+            float startSize=17.5f*fs;
+            float minSize=Math.max(10f,12.5f*Math.min(1f,fs));
+            float size=startSize;
+            for (; size>=minSize; size-=1f) {
                 letters.setTextSize(size);
                 layout=StaticLayout.Builder.obtain(text,0,text.length(),letters,145)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
                     .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setLineSpacing(1,1)
                     .build();
-                if (layout.getHeight()<=86) break;
+                if (layout.getHeight()<=92) break;
             }
             canvas.translate(-72.5f,-3-layout.getHeight()/2f);
             layout.draw(canvas);

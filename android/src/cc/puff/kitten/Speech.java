@@ -18,11 +18,15 @@ final class Speech {
         float x, y;
         float scale = 1f;
         boolean flip = false;
-        Bubble(String text, float x, float y) { this(text, x, y, 1f, false); }
+        float fontScale = 1f;
+        Bubble(String text, float x, float y) { this(text, x, y, 1f, false, 1f); }
         Bubble(String text, float x, float y, float scale, boolean flip) {
-            this.text=text; this.x=x; this.y=y; this.scale=scale; this.flip=flip;
+            this(text, x, y, scale, flip, 1f);
         }
-        Bubble copy() { return new Bubble(text, x, y, scale, flip); }
+        Bubble(String text, float x, float y, float scale, boolean flip, float fontScale) {
+            this.text=text; this.x=x; this.y=y; this.scale=scale; this.flip=flip; this.fontScale=fontScale;
+        }
+        Bubble copy() { return new Bubble(text, x, y, scale, flip, fontScale); }
     }
     static final class Page {
         final Bubble bubble;
