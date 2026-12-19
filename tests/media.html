@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><title>本地编解码自检</title>
+  <h1>本地编解码自检</h1>
+  <pre>运行中…</pre>
+  <script type="module">
+    import { Input, ALL_FORMATS, BufferSource, AudioBufferSink, CanvasSink } from 'mediabunny'
+    import { project, line, timeline, soundtrack } from '../src/project.ts'
+    import { scene } from '../src/scene.ts'
+    import { encode } from '../src/export.ts'
+    import Konva from 'konva'
+    const log = document.querySelector('pre')
+    const assert = (v, msg) => {
+      if (!v) throw Error(msg)
+    }
+    const img = new Image()
+    img.src = '../breeze.png'
+    const p = project()
+    p.lines = [line('你好，Hi！'), { ...line('出发吧！'), pitch: 100 }]
+    const t = timeline(p.lines)
+    const split = t.clips[1].start
+    const stamp = () => performance.now()
+    const region = (canvas, x, y, w, h) => canvas.getContext('2d').getImageData(x, y, w, h).data
+    function ink(canvas) {
+      const k = canvas.height / 720
+      const data = region(canvas, 202 * k, 132 * k, 335 * k, 70 * k)
+      let count = 0
+      for (let i = 0; i < data.length; i += 4) if (data[i + 1] < 95 && data[i + 2] < 100) count++
+      return count
+    }
+    async function check(format, size, fps, sound) {
+      const start = stamp()
+      const result = await encode(
+        p,
+        img,
+        t,
+        sound,
+        { format, size, fps },
+        () => {},
+        new AbortController().signal,
+      )
+      const input = new Input({ source: new BufferSource(result.bytes), formats: ALL_FORMATS })
+      try {
+        const v = await input.getPrimaryVideoTrack(),
+          a = await input.getPrimaryAudioTrack()
+        const n = (await v.computePacketStats()).packetCount
+        const delta = Math.abs((await v.computeDuration()) - (await a.computeDuration()))
+        assert(n === Math.ceil(t.duration * fps), '帧数不符')
+        assert(v.displayHeight === size && v.displayWidth === (size * 16) / 9, '画布比例不符')
+        assert(delta < 1 / fps + 0.022, '时长不符')
+        const audio = new AudioBufferSink(a)
+        let onset = Infinity,
+          second = Infinity,
+          peak = 0,
+          gap = 0
+        for await (const { buffer, timestamp } of audio.buffers()) {
+          const ch = buffer.getChannelData(0)
+          for (let i = 0; i < ch.length; i++) {
+            const time = timestamp + i / buffer.sampleRate,
+              level = Math.abs(ch[i])
+            if (level > 0.01) {
+              onset = Math.min(onset, time)
+              if (time >= split) second = Math.min(second, time - split)
+            }
+            peak = Math.max(peak, level)
+            if (time > split - 0.55 && time < split - 0.08) gap = Math.max(gap, level)
+          }
+        }
+        const sink = new CanvasSink(v)
+        const counts = []
+        const ref = scene(document.createElement('div'), p, img, size)
+        try {
+          for (const time of [0, 0.32, split - 0.25, split + 0.22, t.duration - 0.2]) {
+            const frame = await sink.getCanvas(time)
+            ref.draw(t, frame.timestamp)
+            const count = ink(frame.canvas)
+            counts.push(count)
+            assert(Math.abs(count - ink(ref.canvas)) < (200 * size) / 720, '解码文字与预览不同')
+          }
+        } finally {
+          ref.stage.destroy()
+        }
+        const info = {
+          format,
+          actual: result.ext,
+          size,
+          fps,
+          n,
+          delta,
+          onset,
+          second,
+          peak,
+          gap,
+          counts,
+          ms: Math.round(stamp() - start),
+        }
+        log.textContent += '\n' + JSON.stringify(info, null, 2)
+        assert(onset < 0.1 && second < 0.1 && peak > 0.03 && gap < 0.005, '语音起点、音量或停顿异常')
+        assert(counts[0] < counts[1] && counts[1] < counts[2] && counts[3] < counts[4], '逐字画面缺失')
+      } finally {
+        input.dispose()
+      }
+    }
+    try {
+      await img.decode()
+      const sound = await soundtrack(t, false)
+      const mute = await soundtrack(t, true)
+      assert(
+        mute.getChannelData(0).every((n) => n === 0),
+        '静音失败',
+      )
+      const heap = () => performance.memory?.usedJSHeapSize
+      const before = heap()
+      await check('mp4', 720, 30, sound)
+      await check('webm', 1080, 24, sound)
+      const controller = new AbortController()
+      try {
+        await encode(
+          p,
+          img,
+          t,
+          sound,
+          { size: 720, fps: 30, format: 'mp4' },
+          (n) => {
+            if (n > 2) controller.abort()
+          },
+          controller.signal,
+        )
+        throw Error('未能取消导出')
+      } catch (e) {
+        assert(e.name === 'AbortError', e.message)
+      }
+      log.textContent += '\n' + JSON.stringify({ before, after: heap(), stages: Konva.stages.length })
+      assert(!Konva.stages.length, '导出场景未释放')
+      log.textContent += '\nPASS'
+    } catch (e) {
+      log.textContent += '\nFAIL ' + e.stack
+    }
+  </script>
+</html>

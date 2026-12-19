@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+.test-output/
+android/build/
+android/*.idsig
+android/*.apk
+*.zip

@@ -1,0 +1,21 @@
+猫猫说 · 素材和开源声明
+
+普通话声库 voice.bin
+Chen Wang, syllabs v.2, CC BY-SA, via Hugo López and contributors, audio-cmn.
+https://github.com/hugolpz/audio-cmn/tree/3b48e380c5eb5d23c1d3d815d52c182a812c81c8/64k/syllabs
+Source README designates the recordings as CC BY-SA without specifying a version.
+The processed audio is shared under CC BY-SA on the same terms.
+https://creativecommons.org/licenses/by-sa/4.0/
+Changes: excerpting, trimming consonant onsets and nasal codas, reducing to simplified kana-like open CV units while preserving Mandarin tones, time-stretching, pitch shifting, resampling, filtering, normalizing and joining. No endorsement implied.
+
+音节简化思路参考 animalese-js
+Inspired by pinyinToKana and trimConsonant from moeru-ai/animalese-js (MIT).
+https://github.com/moeru-ai/animalese-js
+
+拼音数据 reading.txt
+Derived from pinyin-pro 3.29.5, Copyright (c) 2022-present zh-lx.
+https://github.com/zh-lx/pinyin-pro
+Full MIT license in pinyin-pro.LICENSE.
+
+画面
+小猫与白色气泡来自用户提供的视频。使用原始视频首帧的空白气泡，底图用内置 imagegen 修补了气泡遮挡部分。

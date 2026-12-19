@@ -1,0 +1,27 @@
+{
+  "name": "puff-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@vueuse/core": "^14.4.0",
+    "gibberish-voice": "0.1.0",
+    "idb-keyval": "^6.2.2",
+    "konva": "10.14.0",
+    "@lucide/vue": "1.94.0",
+    "mediabunny": "1.66.8",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vue-tsc": "^3.4.3"
+  }
+}
