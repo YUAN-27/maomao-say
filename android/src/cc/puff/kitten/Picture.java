@@ -12,6 +12,7 @@ final class Picture {
     final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     final Path mask=new Path();
     final TextPaint letters=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
 
     Picture(AssetManager assets) throws IOException {
         this(assets, null);
@@ -42,28 +43,52 @@ final class Picture {
         letters.setFakeBoldText(true);
     }
 
+    void setBackgroundTransform(float scale, float ox, float oy) {
+        bgScale=Math.max(1f,Math.min(3f,scale));
+        float maxShift=(SIDE*(bgScale-1f))/2f;
+        bgOffsetX=Math.max(-maxShift,Math.min(maxShift,ox));
+        bgOffsetY=Math.max(-maxShift,Math.min(maxShift,oy));
+    }
     void background(Canvas canvas) {
         int bw=cat.getWidth(), bh=cat.getHeight();
         int crop=Math.min(bw,bh);
         int left=(bw-crop)/2, top=(bh-crop)/2;
+        canvas.save();
+        canvas.translate(SIDE/2f+bgOffsetX,SIDE/2f+bgOffsetY);
+        canvas.scale(bgScale,bgScale);
+        canvas.translate(-SIDE/2f,-SIDE/2f);
         canvas.drawBitmap(cat,new Rect(left,top,left+crop,top+crop),new Rect(0,0,SIDE,SIDE),ink);
+        canvas.restore();
     }
     void bubble(Canvas canvas,Speech.Bubble b,String text,int sample) {
         double clock=sample/(double) Speech.RATE;
         float dx=(float)(-5+5*Math.cos(clock*1.17));
         float dy=(float)(11*(1-Math.cos(clock*1.16))+3*Math.sin(clock*2.8));
+        float sc=Math.max(0.65f,Math.min(1.5f,b.scale));
         canvas.save();
-        canvas.translate(b.x+dx-180,b.y+dy-97);
+        canvas.translate(b.x+dx,b.y+dy);
+        canvas.scale(sc,sc);
+        // Draw balloon (optionally mirrored horizontally so the tail flips left).
+        canvas.save();
+        if (b.flip) canvas.scale(-1f,1f);
+        canvas.translate(-180,-97);
         canvas.save();
         canvas.clipPath(mask);
         canvas.drawBitmap(frame,0,0,ink);
         canvas.restore();
+        canvas.restore();
         if (!text.isEmpty()) {
-            StaticLayout layout=StaticLayout.Builder.obtain(text,0,text.length(),letters,147)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
-                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setLineSpacing(1,1)
-                .build();
-            canvas.translate(180-73.5f,94-layout.getHeight()/2f);
+            StaticLayout layout=null;
+            float size=17.5f;
+            for (; size>=12.5f; size-=1f) {
+                letters.setTextSize(size);
+                layout=StaticLayout.Builder.obtain(text,0,text.length(),letters,145)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).setLineSpacing(1,1)
+                    .build();
+                if (layout.getHeight()<=86) break;
+            }
+            canvas.translate(-72.5f,-3-layout.getHeight()/2f);
             layout.draw(canvas);
         }
         canvas.restore();

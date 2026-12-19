@@ -16,8 +16,13 @@ final class Speech {
     static final class Bubble {
         String text;
         float x, y;
-        Bubble(String text, float x, float y) { this.text=text; this.x=x; this.y=y; }
-        Bubble copy() { return new Bubble(text, x, y); }
+        float scale = 1f;
+        boolean flip = false;
+        Bubble(String text, float x, float y) { this(text, x, y, 1f, false); }
+        Bubble(String text, float x, float y, float scale, boolean flip) {
+            this.text=text; this.x=x; this.y=y; this.scale=scale; this.flip=flip;
+        }
+        Bubble copy() { return new Bubble(text, x, y, scale, flip); }
     }
     static final class Page {
         final Bubble bubble;

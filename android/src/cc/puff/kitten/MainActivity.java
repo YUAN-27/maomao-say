@@ -24,12 +24,14 @@ public final class MainActivity extends Activity {
     final ArrayList<Speech.Bubble> bubbles=new ArrayList<>();
     final ExecutorService work=Executors.newSingleThreadExecutor();
     int index=0, voiceStyle=Speech.STYLE_CUTE;
+    float bgScale=1f, bgOffsetX=0f, bgOffsetY=0f;
+    boolean bgEditMode=false;
     volatile Speech speech;
     Picture picture;
     Stage stage;
     EditText input;
     LinearLayout tabs, actions, root;
-    TextView count, play, save, remove, hint, voiceBtn;
+    TextView count, play, save, remove, hint, voiceBtn, flipBtn, bgModeBtn;
     AudioTrack player;
     Speech.Movie playing;
     boolean busy, binding;
@@ -63,7 +65,10 @@ public final class MainActivity extends Activity {
     File customBgFile() { return new File(getFilesDir(),"custom_bg.jpg"); }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        try { picture=new Picture(getAssets(),customBgFile()); }
+        try {
+            picture=new Picture(getAssets(),customBgFile());
+            picture.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+        }
         catch (IOException e) { throw new IllegalStateException(e); }
         restore();
         root=new LinearLayout(this);
@@ -83,7 +88,7 @@ public final class MainActivity extends Activity {
         root.addView(header,-1,dp(62));
         stage=new Stage();
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-        hint=text("拖动气泡调整位置",12,MUTED,false);
+        hint=text("拖动气泡移动 · 双指缩放大小",12,MUTED,false);
         hint.setGravity(Gravity.CENTER);
         root.addView(hint,-1,dp(31));
 
@@ -92,8 +97,15 @@ public final class MainActivity extends Activity {
         scroll.setHorizontalScrollBarEnabled(false);
         tabs=row(); scroll.addView(tabs);
         bar.addView(scroll,grow(42));
+        bgModeBtn=button("移背景",Color.TRANSPARENT,GREEN,this::toggleBgEdit);
+        bgModeBtn.setTextSize(12); bgModeBtn.setPadding(dp(8),0,dp(8),0);
+        bar.addView(bgModeBtn,-2,dp(36));
+        flipBtn=button("翻转",Color.TRANSPARENT,GREEN,this::flipBubble);
+        flipBtn.setTextSize(12); flipBtn.setPadding(dp(8),0,dp(8),0);
+        bar.addView(flipBtn,-2,dp(36));
         remove=button("删除",0,0xffa3554a,this::remove);
-        bar.addView(remove,-2,dp(40));
+        remove.setTextSize(12); remove.setPadding(dp(8),0,dp(8),0);
+        bar.addView(remove,-2,dp(36));
         root.addView(bar,-1,dp(46));
 
         input=new EditText(this) {
@@ -162,6 +174,7 @@ public final class MainActivity extends Activity {
         }
         if (bubbles.isEmpty()) tabs.addView(text("台词",15,DARK,true));
         remove.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
+        flipBtn.setVisibility(bubbles.isEmpty()?View.GONE:View.VISIBLE);
         tabs.post(()->{
             View v=tabs.getChildAt(index);
             if(v!=null) v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()));
@@ -199,8 +212,29 @@ public final class MainActivity extends Activity {
     }
     void resetBackground() {
         customBgFile().delete();
-        try { picture=new Picture(getAssets(),null); stage.invalidate(); toast("已恢复默认小猫背景"); }
+        bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
+        remember();
+        try {
+            picture=new Picture(getAssets(),null);
+            picture.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+            stage.invalidate();
+            toast("已恢复默认小猫背景");
+        }
         catch (IOException e) { toast("恢复失败："+e.getMessage()); }
+    }
+    void flipBubble() {
+        if (bubbles.isEmpty()) return;
+        stop();
+        Speech.Bubble b=bubbles.get(index);
+        b.flip=!b.flip;
+        update();
+    }
+    void toggleBgEdit() {
+        stop(); hideKeyboard();
+        bgEditMode=!bgEditMode;
+        bgModeBtn.setBackground(pill(bgEditMode?GREEN:Color.TRANSPARENT,10));
+        bgModeBtn.setTextColor(bgEditMode?Color.WHITE:GREEN);
+        resetHint();
     }
     @Override protected void onActivityResult(int req,int res,Intent data) {
         super.onActivityResult(req,res,data);
@@ -213,11 +247,14 @@ public final class MainActivity extends Activity {
                 saveCustomBackground(uri);
                 final Picture next=new Picture(getAssets(),customBgFile());
                 runOnUiThread(()->{
+                    bgScale=1f; bgOffsetX=0f; bgOffsetY=0f;
+                    next.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
                     picture=next;
                     busy=false;
+                    remember();
                     resetHint();
                     stage.invalidate();
-                    toast("背景已更换");
+                    toast("背景已更换，可点「移背景」缩放取景");
                 });
             } catch (Exception e) {
                 android.util.Log.e("Kitten","Image load error",e);
@@ -310,7 +347,7 @@ public final class MainActivity extends Activity {
     }
     final Runnable reset=this::resetHint;
     void resetHint() {
-        hint.setText("拖动气泡调整位置");
+        hint.setText(bgEditMode?"拖动平移背景 · 双指缩放取景":"拖动气泡移动 · 双指缩放大小");
         hint.setTextColor(MUTED); hint.setOnClickListener(null);
     }
     void enable(boolean enabled) {
@@ -382,7 +419,9 @@ public final class MainActivity extends Activity {
         File file=File.createTempFile("clip",".mp4",getCacheDir());
         try {
             // Separate Paint/Canvas state for the worker.
-            new Exporter(file).write(new Picture(getAssets(),customBgFile()),movie,
+            Picture exportPic=new Picture(getAssets(),customBgFile());
+            exportPic.setBackgroundTransform(bgScale,bgOffsetX,bgOffsetY);
+            new Exporter(file).write(exportPic,movie,
                 percent->runOnUiThread(()->save.setText("导出中 "+percent+"%")));
             ContentResolver cr=getContentResolver();
             ContentValues values=new ContentValues();
@@ -405,16 +444,33 @@ public final class MainActivity extends Activity {
     }
     void remember() {
         JSONArray data=new JSONArray();
-        for (Speech.Bubble b:bubbles) data.put(new JSONArray().put(b.text).put((int)b.x).put((int)b.y));
-        getPreferences(0).edit().putString("draft",data.toString()).putInt("voice_style",voiceStyle).apply();
+        try {
+            for (Speech.Bubble b:bubbles) {
+                data.put(new JSONArray().put(b.text).put((int)b.x).put((int)b.y)
+                    .put(Math.round(b.scale*100)/100.0).put(b.flip));
+            }
+        } catch (JSONException ignored) {}
+        getPreferences(0).edit()
+            .putString("draft",data.toString())
+            .putInt("voice_style",voiceStyle)
+            .putFloat("bg_scale",bgScale)
+            .putFloat("bg_ox",bgOffsetX)
+            .putFloat("bg_oy",bgOffsetY)
+            .apply();
     }
     void restore() {
         voiceStyle=Math.max(0,Math.min(Speech.STYLE_NAMES.length-1,getPreferences(0).getInt("voice_style",Speech.STYLE_CUTE)));
+        bgScale=Math.max(1f,Math.min(3f,getPreferences(0).getFloat("bg_scale",1f)));
+        bgOffsetX=getPreferences(0).getFloat("bg_ox",0f);
+        bgOffsetY=getPreferences(0).getFloat("bg_oy",0f);
         try {
             JSONArray data=new JSONArray(getPreferences(0).getString("draft",""));
             for (int i=0;i<data.length();i++) {
                 JSONArray a=data.getJSONArray(i);
-                bubbles.add(new Speech.Bubble(a.getString(0),a.getInt(1),a.getInt(2)));
+                float sc=(float)a.optDouble(3,1.0);
+                boolean fl=a.optBoolean(4,false);
+                bubbles.add(new Speech.Bubble(a.getString(0),a.getInt(1),a.getInt(2),
+                    Math.max(0.65f,Math.min(1.5f,sc)),fl));
             }
         } catch(JSONException e) { bubbles.clear(); bubbles.add(new Speech.Bubble(Speech.EXAMPLE,180,97)); }
     }
@@ -422,9 +478,40 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {work.shutdownNow();super.onDestroy();}
 
     final class Stage extends View {
-        float offsetX,offsetY;
-        boolean dragging;
-        Stage() { super(MainActivity.this); setContentDescription("小猫预览，可拖动气泡"); }
+        float offsetX,offsetY,lastX,lastY;
+        boolean dragging,scaling;
+        final ScaleGestureDetector pincher;
+        Stage() {
+            super(MainActivity.this);
+            setContentDescription("小猫预览，可拖动气泡或调整背景");
+            pincher=new ScaleGestureDetector(MainActivity.this,new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScaleBegin(ScaleGestureDetector d) {
+                    if (busy || player!=null) return false;
+                    scaling=true; dragging=false;
+                    return true;
+                }
+                @Override public boolean onScale(ScaleGestureDetector d) {
+                    float factor=d.getScaleFactor();
+                    if (bgEditMode) {
+                        picture.setBackgroundTransform(bgScale*factor,bgOffsetX,bgOffsetY);
+                        bgScale=picture.bgScale; bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
+                        invalidate();
+                        return true;
+                    }
+                    if (!bubbles.isEmpty()) {
+                        Speech.Bubble b=bubbles.get(index);
+                        b.scale=Math.max(0.65f,Math.min(1.5f,b.scale*factor));
+                        invalidate();
+                        return true;
+                    }
+                    return false;
+                }
+                @Override public void onScaleEnd(ScaleGestureDetector d) {
+                    scaling=false;
+                    remember();
+                }
+            });
+        }
         @Override protected void onMeasure(int w,int h) {
             int side=Math.min(MeasureSpec.getSize(w),MeasureSpec.getSize(h));
             setMeasuredDimension(side,side);
@@ -458,20 +545,44 @@ public final class MainActivity extends Activity {
             c.restore();
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if(busy || bubbles.isEmpty())return false;
-            Speech.Bubble b=bubbles.get(index);
+            if(busy)return false;
+            pincher.onTouchEvent(e);
+            if (scaling) return true;
             float x=e.getX()*576/getWidth(),y=e.getY()*576/getHeight();
+            if (bgEditMode) {
+                switch(e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if(player!=null) {stop();return true;}
+                        lastX=x; lastY=y; dragging=true;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (dragging && e.getPointerCount()==1) {
+                            picture.setBackgroundTransform(bgScale,bgOffsetX+(x-lastX),bgOffsetY+(y-lastY));
+                            bgOffsetX=picture.bgOffsetX; bgOffsetY=picture.bgOffsetY;
+                            lastX=x; lastY=y;
+                            invalidate();
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging=false; remember(); break;
+                }
+                return true;
+            }
+            if(bubbles.isEmpty())return false;
+            Speech.Bubble b=bubbles.get(index);
             switch(e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     if(player!=null) {stop();return true;}
                     offsetX=x-b.x;offsetY=y-b.y;
-                    dragging=Math.abs(offsetX)<102 && Math.abs(offsetY)<96;
+                    float hitX=102*b.scale, hitY=96*b.scale;
+                    dragging=Math.abs(offsetX)<hitX && Math.abs(offsetY)<hitY;
                     if(!dragging)hideKeyboard();
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (dragging) {
-                        b.x=Math.max(102,Math.min(474,x-offsetX));
-                        b.y=Math.max(78,Math.min(446,y-offsetY));
+                    if (dragging && e.getPointerCount()==1) {
+                        b.x=Math.max(80,Math.min(496,x-offsetX));
+                        b.y=Math.max(60,Math.min(480,y-offsetY));
                         invalidate();
                     }
                     break;
