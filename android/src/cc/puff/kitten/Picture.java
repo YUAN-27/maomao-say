@@ -14,8 +14,15 @@ final class Picture {
     final TextPaint letters=new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     Picture(AssetManager assets) throws IOException {
+        this(assets, null);
+    }
+    Picture(AssetManager assets, File customBg) throws IOException {
         try (InputStream in=assets.open("kitten.png"); InputStream original=assets.open("frame.png")) {
-            cat=BitmapFactory.decodeStream(in);
+            Bitmap loaded=null;
+            if (customBg!=null && customBg.isFile()) {
+                loaded=BitmapFactory.decodeFile(customBg.getPath());
+            }
+            cat=loaded!=null ? loaded : BitmapFactory.decodeStream(in);
             frame=BitmapFactory.decodeStream(original);
         }
         // Inside contour of the empty balloon in frame zero, in source coordinates.
@@ -36,7 +43,10 @@ final class Picture {
     }
 
     void background(Canvas canvas) {
-        canvas.drawBitmap(cat,null,new Rect(0,0,SIDE,SIDE),ink);
+        int bw=cat.getWidth(), bh=cat.getHeight();
+        int crop=Math.min(bw,bh);
+        int left=(bw-crop)/2, top=(bh-crop)/2;
+        canvas.drawBitmap(cat,new Rect(left,top,left+crop,top+crop),new Rect(0,0,SIDE,SIDE),ink);
     }
     void bubble(Canvas canvas,Speech.Bubble b,String text,int sample) {
         double clock=sample/(double) Speech.RATE;

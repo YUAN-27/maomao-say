@@ -20,6 +20,7 @@ import java.io.*;
 
 public final class MainActivity extends Activity {
     static final int GREEN=0xff28674e, DARK=0xff222b26, MUTED=0xff727974, PALE=0xffe4eee6;
+    static final int REQ_IMAGE=1001;
     final ArrayList<Speech.Bubble> bubbles=new ArrayList<>();
     final ExecutorService work=Executors.newSingleThreadExecutor();
     int index=0;
@@ -59,9 +60,10 @@ public final class MainActivity extends Activity {
     void gap(LinearLayout layout,int size) { layout.addView(new Space(this),dp(size),dp(size)); }
     void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
 
+    File customBgFile() { return new File(getFilesDir(),"custom_bg.jpg"); }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        try { picture=new Picture(getAssets()); }
+        try { picture=new Picture(getAssets(),customBgFile()); }
         catch (IOException e) { throw new IllegalStateException(e); }
         restore();
         root=new LinearLayout(this);
@@ -75,7 +77,9 @@ public final class MainActivity extends Activity {
         });
         LinearLayout header=row();
         header.addView(text("猫猫说",23,DARK,true),grow(52));
-        header.addView(button("＋  添加气泡",PALE,GREEN,this::add),-2,dp(37));
+        header.addView(button("换背景",PALE,GREEN,this::chooseBackground),-2,dp(37));
+        gap(header,8);
+        header.addView(button("＋ 添加气泡",PALE,GREEN,this::add),-2,dp(37));
         root.addView(header,-1,dp(62));
         stage=new Stage();
         root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
@@ -168,6 +172,113 @@ public final class MainActivity extends Activity {
         stage.invalidate();
         remember();
     }
+    void chooseBackground() {
+        stop(); hideKeyboard();
+        if (customBgFile().isFile()) {
+            new AlertDialog.Builder(this).setTitle("背景图片")
+                .setItems(new String[]{"从相册选择图片","恢复默认小猫"},(d,which)->{
+                    if (which==0) openImagePicker();
+                    else resetBackground();
+                }).show();
+        } else {
+            openImagePicker();
+        }
+    }
+    void openImagePicker() {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try { startActivityForResult(intent,REQ_IMAGE); }
+        catch(ActivityNotFoundException e) { toast("无法打开系统相册"); }
+    }
+    void resetBackground() {
+        customBgFile().delete();
+        try { picture=new Picture(getAssets(),null); stage.invalidate(); toast("已恢复默认小猫背景"); }
+        catch (IOException e) { toast("恢复失败："+e.getMessage()); }
+    }
+    @Override protected void onActivityResult(int req,int res,Intent data) {
+        super.onActivityResult(req,res,data);
+        if (req!=REQ_IMAGE || res!=RESULT_OK || data==null || data.getData()==null) return;
+        final Uri uri=data.getData();
+        busy=true;
+        hint.setText("正在处理图片…");
+        work.execute(()->{
+            try {
+                saveCustomBackground(uri);
+                final Picture next=new Picture(getAssets(),customBgFile());
+                runOnUiThread(()->{
+                    picture=next;
+                    busy=false;
+                    resetHint();
+                    stage.invalidate();
+                    toast("背景已更换");
+                });
+            } catch (Exception e) {
+                android.util.Log.e("Kitten","Image load error",e);
+                runOnUiThread(()->{
+                    busy=false;
+                    resetHint();
+                    toast("图片读取失败："+e.getMessage());
+                });
+            }
+        });
+    }
+    void saveCustomBackground(Uri uri) throws IOException {
+        BitmapFactory.Options bounds=new BitmapFactory.Options();
+        bounds.inJustDecodeBounds=true;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in==null) throw new IOException("无法读取图片");
+            BitmapFactory.decodeStream(in,null,bounds);
+        }
+        if (bounds.outWidth<=0 || bounds.outHeight<=0) throw new IOException("不支持的图片格式");
+        int sample=1;
+        int minSide=Math.min(bounds.outWidth,bounds.outHeight);
+        while (minSide/(sample*2)>=Exporter.SIDE) sample*=2;
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inSampleSize=sample;
+        Bitmap raw;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in==null) throw new IOException("无法读取图片");
+            raw=BitmapFactory.decodeStream(in,null,opts);
+        }
+        if (raw==null) throw new IOException("无法解码图片");
+        int deg=0;
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in!=null) {
+                int orientation=new ExifInterface(in).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
+                if (orientation==ExifInterface.ORIENTATION_ROTATE_90) deg=90;
+                else if (orientation==ExifInterface.ORIENTATION_ROTATE_180) deg=180;
+                else if (orientation==ExifInterface.ORIENTATION_ROTATE_270) deg=270;
+            }
+        } catch (Exception ignored) {}
+        Bitmap rotated=raw;
+        if (deg!=0) {
+            Matrix m=new Matrix();
+            m.postRotate(deg);
+            rotated=Bitmap.createBitmap(raw,0,0,raw.getWidth(),raw.getHeight(),m,true);
+            if (rotated!=raw) raw.recycle();
+        }
+        int bw=rotated.getWidth(), bh=rotated.getHeight();
+        int crop=Math.min(bw,bh);
+        int left=(bw-crop)/2, top=(bh-crop)/2;
+        Bitmap square=Bitmap.createBitmap(rotated,left,top,crop,crop);
+        if (square!=rotated) rotated.recycle();
+        Bitmap scaled=square;
+        if (crop!=Exporter.SIDE) {
+            scaled=Bitmap.createScaledBitmap(square,Exporter.SIDE,Exporter.SIDE,true);
+            if (scaled!=square) square.recycle();
+        }
+        File out=customBgFile();
+        File tmp=new File(getFilesDir(),"custom_bg.tmp");
+        try (FileOutputStream fos=new FileOutputStream(tmp)) {
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG,92,fos)) throw new IOException("保存图片失败");
+        } finally {
+            scaled.recycle();
+        }
+        if (out.exists()) out.delete();
+        if (!tmp.renameTo(out)) throw new IOException("写入背景失败");
+    }
     void add() {
         if (bubbles.size()>=12) {toast("最多可添加 12 个气泡");return;}
         stop();
@@ -255,7 +366,7 @@ public final class MainActivity extends Activity {
         File file=File.createTempFile("clip",".mp4",getCacheDir());
         try {
             // Separate Paint/Canvas state for the worker.
-            new Exporter(file).write(new Picture(getAssets()),movie,
+            new Exporter(file).write(new Picture(getAssets(),customBgFile()),movie,
                 percent->runOnUiThread(()->save.setText("导出中 "+percent+"%")));
             ContentResolver cr=getContentResolver();
             ContentValues values=new ContentValues();
