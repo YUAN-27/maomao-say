@@ -23,13 +23,13 @@ public final class MainActivity extends Activity {
     static final int REQ_IMAGE=1001;
     final ArrayList<Speech.Bubble> bubbles=new ArrayList<>();
     final ExecutorService work=Executors.newSingleThreadExecutor();
-    int index=0;
+    int index=0, voiceStyle=Speech.STYLE_CUTE;
     volatile Speech speech;
     Picture picture;
     Stage stage;
     EditText input;
     LinearLayout tabs, actions, root;
-    TextView count, play, save, remove, hint;
+    TextView count, play, save, remove, hint, voiceBtn;
     AudioTrack player;
     Speech.Movie playing;
     boolean busy, binding;
@@ -127,6 +127,12 @@ public final class MainActivity extends Activity {
         root.addView(input,-1,dp(121));
         LinearLayout help=row();
         help.addView(text("换行分段，按顺序播放",12,MUTED,false),grow(34));
+        voiceBtn=button(Speech.STYLE_NAMES[voiceStyle]+" ▾",PALE,GREEN,this::chooseVoice);
+        voiceBtn.setTextSize(12);
+        voiceBtn.setPadding(dp(10),0,dp(10),0);
+        voiceBtn.setMinHeight(dp(28));
+        help.addView(voiceBtn,-2,dp(28));
+        gap(help,10);
         count=text("",12,MUTED,false); help.addView(count);
         root.addView(help,-1,dp(35));
         actions=row();
@@ -315,11 +321,21 @@ public final class MainActivity extends Activity {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
         input.clearFocus();
     }
+    void chooseVoice() {
+        stop();
+        new AlertDialog.Builder(this).setTitle("音色风格")
+            .setSingleChoiceItems(Speech.STYLE_NAMES,voiceStyle,(d,which)->{
+                voiceStyle=which;
+                voiceBtn.setText(Speech.STYLE_NAMES[voiceStyle]+" ▾");
+                remember();
+                d.dismiss();
+            }).show();
+    }
     void preview() {
         if(player!=null) {stop();return;}
         hideKeyboard();
         try {
-            playing=speech.prepare(bubbles);
+            playing=speech.prepare(bubbles,voiceStyle);
             player=new AudioTrack.Builder().setTransferMode(AudioTrack.MODE_STATIC)
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(Speech.RATE)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -338,7 +354,7 @@ public final class MainActivity extends Activity {
     void export() {
         stop(); hideKeyboard();
         final Speech.Movie movie;
-        try { movie=speech.prepare(bubbles); }
+        try { movie=speech.prepare(bubbles,voiceStyle); }
         catch(Exception e) {toast(e.getMessage());return;}
         busy=true; enable(false); input.setEnabled(false); save.setText("导出中 0%");
         work.execute(()->{
@@ -390,9 +406,10 @@ public final class MainActivity extends Activity {
     void remember() {
         JSONArray data=new JSONArray();
         for (Speech.Bubble b:bubbles) data.put(new JSONArray().put(b.text).put((int)b.x).put((int)b.y));
-        getPreferences(0).edit().putString("draft",data.toString()).apply();
+        getPreferences(0).edit().putString("draft",data.toString()).putInt("voice_style",voiceStyle).apply();
     }
     void restore() {
+        voiceStyle=Math.max(0,Math.min(Speech.STYLE_NAMES.length-1,getPreferences(0).getInt("voice_style",Speech.STYLE_CUTE)));
         try {
             JSONArray data=new JSONArray(getPreferences(0).getString("draft",""));
             for (int i=0;i<data.length();i++) {

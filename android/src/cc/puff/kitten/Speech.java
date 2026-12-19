@@ -7,6 +7,10 @@ import java.nio.charset.StandardCharsets;
 /** Schedule recorded, tone-specific Mandarin units. All timing uses mono PCM sample indices. */
 final class Speech {
     static final int RATE = 24000;
+    static final int STYLE_CUTE = 0, STYLE_BABY = 1, STYLE_LOW = 2;
+    static final String[] STYLE_NAMES = {"软萌小猫", "奶音更重", "呆萌低音"};
+    static final float[] STYLE_PITCH = {1.00f, 1.15f, 0.84f};
+    static final int[] STYLE_GAP = {26, 20, 34};
     static final String EXAMPLE = "就是我发现\n把自己夹在枕头和被子中间\n再闭上眼睛\n会很酥胡";
 
     static final class Bubble {
@@ -194,9 +198,41 @@ final class Speech {
     }
 
     private static void rest(ByteArrayOutputStream audio,int ms) {
+        if (ms<=0) return;
         audio.write(new byte[ms*RATE/500],0,ms*RATE/500);
     }
+
+    /** Lightweight linear-interpolated resampling + gain with soft clamp for prosody and voice styles. */
+    private static byte[] renderClip(byte[] raw, float rate, float gain) {
+        if (Math.abs(rate-1f)<0.002f && Math.abs(gain-1f)<0.002f) return raw;
+        int inSamples=raw.length/2;
+        int outSamples=Math.max(1,Math.round(inSamples/rate));
+        byte[] out=new byte[outSamples*2];
+        for (int i=0;i<outSamples;i++) {
+            float pos=i*rate;
+            int idx=(int)pos;
+            if (idx>=inSamples) break;
+            int s0=(short)((raw[idx*2]&0xff)|(raw[idx*2+1]<<8));
+            int s1=idx+1<inSamples ? (short)((raw[idx*2+2]&0xff)|(raw[idx*2+3]<<8)) : s0;
+            float frac=pos-idx;
+            float val=(s0+frac*(s1-s0))*gain;
+            if (val>32767f) val=32767f;
+            else if (val<-32767f) val=-32767f;
+            int sample=Math.round(val);
+            out[i*2]=(byte)(sample&0xff);
+            out[i*2+1]=(byte)((sample>>8)&0xff);
+        }
+        return out;
+    }
+
     Movie prepare(List<Bubble> bubbles) {
+        return prepare(bubbles, STYLE_CUTE);
+    }
+
+    Movie prepare(List<Bubble> bubbles, int style) {
+        int sIdx=Math.max(0,Math.min(STYLE_NAMES.length-1,style));
+        float basePitch=STYLE_PITCH[sIdx];
+        int baseGap=STYLE_GAP[sIdx];
         Movie movie=new Movie();
         ByteArrayOutputStream audio=new ByteArrayOutputStream();
         for (Bubble b:bubbles) for (String text:split(b.text)) {
@@ -205,6 +241,17 @@ final class Speech {
             page.text=text;
             int[] chars=text.codePoints().toArray();
             List<String> syllables=readings(text);
+            // Collect voiced indices so sentence-final intonation bends the last 1-3 spoken syllables.
+            List<Integer> voicedIndices=new ArrayList<>();
+            for (int i=0;i<chars.length;i++) if (!syllables.get(i).equals("-")) voicedIndices.add(i);
+            int tailEnd=0; // 1=question, 2=exclaim, 3=ellipsis
+            if (text.endsWith("？") || text.endsWith("?")) tailEnd=1;
+            else if (text.endsWith("！") || text.endsWith("!")) tailEnd=2;
+            else if (text.endsWith("…") || text.endsWith("...")) tailEnd=3;
+            int voicedTotal=voicedIndices.size();
+            int voicedSeen=0;
+            Random rng=new Random(text.hashCode()*31L+sIdx);
+
             rest(audio,65);
             for (int i=0;i<chars.length;i++) {
                 page.marks.add(audio.size()/2);
@@ -213,9 +260,30 @@ final class Speech {
                     rest(audio,Character.isWhitespace(chars[i])?45:"，、：,:".indexOf(chars[i])>=0?200:85);
                     continue;
                 }
-                byte[] clip=sound(key);
+                int fromEnd=voicedTotal-voicedSeen; // 1 for last voiced syllable
+                voicedSeen++;
+                float pitch=basePitch*(0.975f+rng.nextFloat()*0.05f);
+                float gain=0.93f+rng.nextFloat()*0.11f;
+                if (tailEnd==1 && fromEnd<=3) {
+                    float share=(4-fromEnd)/3f; // 0.33, 0.67, 1.0
+                    pitch*=1f+0.13f*share;
+                } else if (tailEnd==2 && fromEnd<=2) {
+                    float share=(3-fromEnd)/2f;
+                    pitch*=1f+0.06f*share;
+                    gain*=1.08f;
+                } else if (tailEnd==3 && fromEnd<=2) {
+                    float share=(3-fromEnd)/2f;
+                    pitch*=1f-0.08f*share;
+                    gain*=0.84f;
+                }
+                // Slight natural declination across longer lines.
+                if (voicedTotal>=6 && tailEnd!=1) {
+                    pitch*=1.02f-0.04f*(voicedSeen/(float)voicedTotal);
+                }
+                byte[] clip=renderClip(sound(key),pitch,gain);
                 audio.write(clip,0,clip.length);
-                rest(audio,key.endsWith("0")?0:26);
+                int gap=key.endsWith("0")?0:Math.max(0,baseGap+rng.nextInt(9)-4);
+                rest(audio,gap);
             }
             int elapsed=(audio.size()/2-page.start)*1000/RATE;
             int minimum=chars.length<6 ? 1190+70*chars.length : 1540+94*(chars.length-5);
