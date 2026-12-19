@@ -258,7 +258,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout header=row();
         ImageView logo=new ImageView(this);
-        logo.setImageResource(R.drawable.ic_logo_mark);
+        Drawable mark=getDrawable(R.drawable.ic_logo_mark);
+        if (mark!=null) { mark=mark.mutate(); mark.setTint(ACCENT); logo.setImageDrawable(mark); }
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(logo,dp(26),dp(26));
